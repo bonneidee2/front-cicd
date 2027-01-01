@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Who } from './store.ts'
+import { PARENTS, WHO_NAMES, type Who } from './store.ts'
 import { readCode, showCode, type Sync } from './sync.ts'
 
 export default function Family({ sync, invite, hasPlan, finish }: {
@@ -26,7 +26,7 @@ export default function Family({ sync, invite, hasPlan, finish }: {
   }
 
   if (sync.link) {
-    const { code } = sync.link
+    const { code, who: mine } = sync.link
     const url = `${location.origin}${location.pathname}#join=${code}`
     const share = async () => {
       const invitation = `우리 약속판에 연결해요.\n${url}\n홈 화면 앱에서는 이 코드를 넣어요: ${showCode(code)}`
@@ -42,7 +42,15 @@ export default function Family({ sync, invite, hasPlan, finish }: {
     }
     return (
       <section className="family">
-        <h2>{sync.link.who === 'child' ? '아이 기기로 연결했어요' : '어른 기기로 연결했어요'}</h2>
+        <h2>{mine === 'adult' ? '엄마인가요, 아빠인가요?' : `${WHO_NAMES[mine]} 기기로 연결했어요`}</h2>
+        {mine !== 'child' && (
+          <fieldset>
+            <legend>이 기기는 누가 써요?</legend>
+            {PARENTS.map((id) => (
+              <button key={id} type="button" className="chip wide" aria-pressed={mine === id} onClick={() => sync.setWho(id)}>{WHO_NAMES[id]}</button>
+            ))}
+          </fieldset>
+        )}
         <p>다른 기기에서 ‘기기 연결’을 열고 이 코드를 넣어요.</p>
         <p className="code">{showCode(code)}</p>
         <p className="hint">이 코드를 아는 사람은 계획을 보고 고칠 수 있어요. 가족에게만 보내 주세요.</p>
@@ -72,8 +80,8 @@ export default function Family({ sync, invite, hasPlan, finish }: {
       <p>각자 기기에서 같은 계획을 봐요. 도장은 아이 기기에서만 찍을 수 있어요.</p>
       <fieldset disabled={busy}>
         <legend>이 기기는 누가 써요?</legend>
-        {([['child', '아이'], ['adult', '어른']] as const).map(([id, label]) => (
-          <button key={id} type="button" className="chip wide" aria-pressed={who === id} onClick={() => setWho(id)}>{label}</button>
+        {(['child', ...PARENTS] as const).map((id) => (
+          <button key={id} type="button" className="chip wide" aria-pressed={who === id} onClick={() => setWho(id)}>{WHO_NAMES[id]}</button>
         ))}
       </fieldset>
       {message && <p className="warning" role="alert">{message}</p>}

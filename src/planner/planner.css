@@ -12,12 +12,12 @@
   word-break: keep-all;
 }
 * { box-sizing: border-box; }
-body, h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+body, h1, h2, h3, h4, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-h1, h2, h3 { font-weight: 400; line-height: 1.25; }
+h1, h2, h3, h4 { font-weight: 400; line-height: 1.25; }
 h2 { font-size: 1.5rem; }
 h3 { font-size: 1.25rem; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button {
   min-height: 44px;
   padding: 0.4rem 0.9rem;
@@ -92,12 +92,38 @@ main {
 .today button { display: flex; align-items: center; gap: 1rem; width: 100%; padding: 0.75rem 1rem; border-radius: 18px; font-size: 1.35rem; }
 .today .seal { font-size: 1.1rem; }
 
+.homework { margin-bottom: 2.5rem; }
+.homework > ul { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+.homework > ul > li { min-width: 0; padding: 1rem; border: 2px solid var(--line); border-radius: 18px; background: var(--sheet); }
+.homework .heading { margin-bottom: 0.25rem; }
+.homework li button { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 52px; padding: 0.5rem 0; border: 0; border-radius: 8px; background: none; }
+.homework button:disabled { opacity: 1; }
+.late { color: var(--seal); }
+.tick { display: grid; place-items: center; flex: none; width: 2.2rem; height: 2.2rem; border: 2px solid var(--line); border-radius: 50%; }
+.tick.on { border-color: var(--seal); color: var(--seal); }
+.homework-list { margin-bottom: 2rem; }
+form > .hint { margin: 0.75rem 0 0; }
+.split { margin-top: 1.5rem; }
+.subject { padding-inline: 0.8rem; }
+.items { display: grid; justify-items: start; }
+.items div { display: flex; align-items: center; gap: 0.4rem; width: 100%; }
+.items textarea { flex: 1; min-width: 0; min-height: 48px; field-sizing: content; resize: none; }
+.items .heading:not(:first-of-type) { margin-top: 1rem; }
+.items .heading { flex-wrap: nowrap; margin-bottom: 0; }
+.items .heading textarea { border-color: var(--board); font-size: 1.2rem; }
+.items .tip textarea { background: transparent; }
+.homework li.heading { display: block; margin: 1rem 0 0; }
+.homework h4 { font-size: 1.15rem; color: var(--board); border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
+.homework li.tip { display: flex; gap: 0.5rem; margin-top: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 12px; background: var(--page); font-size: 1rem; overflow-wrap: anywhere; }
+.items div button { flex: none; }
+
 .together { display: grid; gap: 2.5rem; }
 label, fieldset { display: block; margin: 0 0 1rem; }
 fieldset { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; padding: 0; border: 0; }
 legend { padding: 0 0 0.25rem; }
-input { display: block; width: 100%; min-height: 48px; padding: 0.4rem 0.8rem; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
-input::placeholder { color: #66807a; }
+input, textarea { display: block; width: 100%; min-height: 48px; padding: 0.4rem 0.8rem; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
+textarea { resize: vertical; }
+input::placeholder, textarea::placeholder { color: #66807a; }
 .name { margin-bottom: 1.75rem; }
 .ideas { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.75rem 0 1rem; }
 .chip { min-width: 44px; padding: 0.3rem; }
@@ -109,8 +135,8 @@ input::placeholder { color: #66807a; }
 small { font-size: 1rem; }
 .title small { display: block; }
 .promise { margin-top: 1.5rem; text-align: center; }
-.stamps { display: flex; justify-content: center; gap: 1rem; margin: 1rem 0; }
-.stamps button { display: grid; justify-items: center; gap: 0.5rem; width: 9rem; padding: 1rem; border-radius: 18px; overflow-wrap: anywhere; }
+.stamps { display: flex; justify-content: center; gap: 0.6rem; margin: 1rem 0; }
+.stamps button { display: grid; justify-items: center; gap: 0.5rem; flex: 1; min-width: 0; max-width: 9rem; padding: 1rem 0.5rem; border-radius: 18px; overflow-wrap: anywhere; }
 
 .week li { display: flex; align-items: center; gap: 1rem; min-height: 3.5rem; padding: 0.5rem 0.75rem; border-bottom: 2px solid var(--line); }
 .week li[aria-current] { border-radius: 12px; background: #fff; }
@@ -132,5 +158,5 @@ small { font-size: 1rem; }
 @media (min-width: 48rem) {
   .choices { grid-template-columns: 1fr 1fr; }
   .together { grid-template-columns: 1fr 1fr; }
-  .today { grid-template-columns: 1fr 1fr; }
+  .today, .homework > ul { grid-template-columns: 1fr 1fr; align-items: start; }
 }

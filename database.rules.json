@@ -28,6 +28,25 @@
             "$task": { ".validate": "$task.length <= 40 && newData.val() === true" }
           }
         },
+        "homework": {
+          "$homework": {
+            ".validate": "$homework.length <= 40 && newData.hasChildren(['place', 'subject', 'due', 'items'])",
+            "place": { ".validate": "newData.val() === 'academy' || newData.val() === 'school'" },
+            "subject": { ".validate": "newData.isString() && newData.val().length <= 30" },
+            "due": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)" },
+            "items": {
+              "$item": { ".validate": "$item.length <= 40 && newData.isString() && newData.val().length <= 120" }
+            },
+            "$other": { ".validate": false }
+          }
+        },
+        "homeworkDone": {
+          "$homework": {
+            "$item": {
+              ".validate": "$homework.length <= 40 && $item.length <= 40 && newData.isString() && newData.val().matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)"
+            }
+          }
+        },
         "$other": { ".validate": false }
       }
     }
