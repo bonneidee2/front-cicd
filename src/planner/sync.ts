@@ -6,7 +6,8 @@ const KEY = 'our-promise-board-v2'
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const CODE_LENGTH = 20
 
-export type Link = { code: string; who: Who }
+/** 'adult'는 엄마/아빠를 나누기 전에 연결한 기기입니다. */
+export type Link = { code: string; who: Who | 'adult' }
 type Saved = {
   /** 서버에서 마지막으로 받은 내용. 연결 전에는 이 기기의 내용입니다. */
   board: Board
@@ -164,6 +165,11 @@ export function useBoard() {
     return true
   }
 
+  const setWho = (who: Who) => {
+    const now = latest.current
+    if (now.link) commit({ ...now, link: { ...now.link, who } })
+  }
+
   /** 이 기기만 연결을 끊습니다. 지금까지의 내용은 이 기기에 남습니다. */
   const leave = () => {
     const now = latest.current
@@ -180,6 +186,7 @@ export function useBoard() {
     change,
     create,
     join,
+    setWho,
     leave,
   }
 }

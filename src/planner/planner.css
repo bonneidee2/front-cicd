@@ -92,6 +92,22 @@ main {
 .today button { display: flex; align-items: center; gap: 1rem; width: 100%; padding: 0.75rem 1rem; border-radius: 18px; font-size: 1.35rem; }
 .today .seal { font-size: 1.1rem; }
 
+.homework { margin-bottom: 2.5rem; }
+.homework > ul { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+.homework > ul > li { min-width: 0; padding: 1rem; border: 2px solid var(--line); border-radius: 18px; background: var(--sheet); }
+.homework .heading { margin-bottom: 0.25rem; }
+.homework li button { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 52px; padding: 0.5rem 0; border: 0; border-radius: 8px; background: none; }
+.homework button:disabled { opacity: 1; }
+.late { color: var(--seal); }
+.tick { display: grid; place-items: center; flex: none; width: 2.2rem; height: 2.2rem; border: 2px solid var(--line); border-radius: 50%; }
+.tick.on { border-color: var(--seal); color: var(--seal); }
+.homework-list { margin-bottom: 2rem; }
+.subject { padding-inline: 0.8rem; }
+.items { display: grid; justify-items: start; }
+.items div { display: flex; gap: 0.4rem; width: 100%; }
+.items div input { flex: 1; min-width: 0; }
+.items div button { flex: none; }
+
 .together { display: grid; gap: 2.5rem; }
 label, fieldset { display: block; margin: 0 0 1rem; }
 fieldset { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; padding: 0; border: 0; }
@@ -109,8 +125,8 @@ input::placeholder { color: #66807a; }
 small { font-size: 1rem; }
 .title small { display: block; }
 .promise { margin-top: 1.5rem; text-align: center; }
-.stamps { display: flex; justify-content: center; gap: 1rem; margin: 1rem 0; }
-.stamps button { display: grid; justify-items: center; gap: 0.5rem; width: 9rem; padding: 1rem; border-radius: 18px; overflow-wrap: anywhere; }
+.stamps { display: flex; justify-content: center; gap: 0.6rem; margin: 1rem 0; }
+.stamps button { display: grid; justify-items: center; gap: 0.5rem; flex: 1; min-width: 0; max-width: 9rem; padding: 1rem 0.5rem; border-radius: 18px; overflow-wrap: anywhere; }
 
 .week li { display: flex; align-items: center; gap: 1rem; min-height: 3.5rem; padding: 0.5rem 0.75rem; border-bottom: 2px solid var(--line); }
 .week li[aria-current] { border-radius: 12px; background: #fff; }
@@ -132,5 +148,5 @@ small { font-size: 1rem; }
 @media (min-width: 48rem) {
   .choices { grid-template-columns: 1fr 1fr; }
   .together { grid-template-columns: 1fr 1fr; }
-  .today { grid-template-columns: 1fr 1fr; }
+  .today, .homework > ul { grid-template-columns: 1fr 1fr; align-items: start; }
 }

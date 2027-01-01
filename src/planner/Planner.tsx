@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Family from './Family.tsx'
+import { HomeworkForm, HomeworkList, HomeworkToday } from './Homework.tsx'
 import {
-  DAY_NAMES, WEEK, dateKey, newId, removeTask, saveTask, toPlan, weekOf, type Changes, type Plan, type Task, type Who,
+  DAY_NAMES, PARENTS, WEEK, WHO_NAMES, dateKey, newId, openHomework, removeTask, saveTask, toPlan, toggleStamp, weekOf,
+  type Changes, type Homework, type Plan, type Task, type Who,
 } from './store.ts'
-import { takeInvite, useBoard } from './sync.ts'
+import { takeInvite, useBoard, type Link } from './sync.ts'
 
 type Tab = 'today' | 'plan' | 'week' | 'family'
 
@@ -11,7 +13,7 @@ const invite = takeInvite()
 
 const IDEAS = [
   { icon: '📚', title: '책 읽기' },
-  { icon: '✏️', title: '숙제하기' },
+  { icon: '✏️', title: '일기 쓰기' },
   { icon: '🎒', title: '가방 챙기기' },
   { icon: '🧸', title: '장난감 정리' },
   { icon: '🪥', title: '이 닦기' },
@@ -39,9 +41,9 @@ export default function Planner() {
   const plan = toPlan(sync.board)
   const who = sync.link?.who ?? null
   const today = useToday()
-  const promised = plan.tasks.length > 0 && plan.stamps.child && plan.stamps.adult
+  const { promised } = plan
   const [tab, setTab] = useState<Tab>(
-    sync.canSync && invite && !sync.link ? 'family' : promised ? 'today' : 'plan',
+    sync.canSync && invite && !sync.link ? 'family' : promised || openHomework(plan, today).length > 0 ? 'today' : 'plan',
   )
 
   return (
@@ -73,9 +75,12 @@ export default function Planner() {
           </p>
         )}
         {tab === 'today' && (
-          <Today plan={plan} today={today} promised={promised} who={who} change={sync.change} openPlan={() => setTab('plan')} />
+          <>
+            <HomeworkToday plan={plan} today={today} watching={who !== null && who !== 'child'} change={sync.change} />
+            <Today plan={plan} today={today} promised={promised} who={who} change={sync.change} openPlan={() => setTab('plan')} />
+          </>
         )}
-        {tab === 'plan' && <Together plan={plan} promised={promised} who={who} change={sync.change} start={() => setTab('today')} />}
+        {tab === 'plan' && <Together plan={plan} today={today} promised={promised} who={who} change={sync.change} start={() => setTab('today')} />}
         {tab === 'week' && <Week plan={plan} today={today} />}
         {tab === 'family' && (
           <Family sync={sync} invite={invite} hasPlan={plan.tasks.length > 0}
@@ -90,7 +95,7 @@ function Today({ plan, today, promised, who, change, openPlan }: {
   plan: Plan
   today: Date
   promised: boolean
-  who: Who | null
+  who: Link['who'] | null
   change: (changes: Changes) => void
   openPlan: () => void
 }) {
@@ -98,7 +103,7 @@ function Today({ plan, today, promised, who, change, openPlan }: {
     return (
       <section className="empty">
         <h2>아직 약속 전이에요</h2>
-        <p>할 일을 같이 정하고 둘 다 도장을 찍으면 여기에 나타나요.</p>
+        <p>할 일을 같이 정하고 아이와 부모가 도장을 찍으면 여기에 나타나요.</p>
         <button type="button" className="primary" onClick={openPlan}>같이 계획하기</button>
       </section>
     )
@@ -119,7 +124,7 @@ function Today({ plan, today, promised, who, change, openPlan }: {
   }
 
   const toggle = (id: string) => change({ [`done/${key}/${id}`]: done.includes(id) ? null : true })
-  const watching = who === 'adult'
+  const watching = who !== null && who !== 'child'
   const complete = count === tasks.length
 
   return (
@@ -151,15 +156,18 @@ function Today({ plan, today, promised, who, change, openPlan }: {
 
 const blank = { icon: '⭐', title: '', days: WEEK }
 
-function Together({ plan, promised, who, change, start }: {
+function Together({ plan, today, promised, who, change, start }: {
   plan: Plan
+  today: Date
   promised: boolean
-  who: Who | null
+  who: Link['who'] | null
   change: (changes: Changes) => void
   start: () => void
 }) {
   const [draft, setDraft] = useState<Omit<Task, 'id'>>(blank)
   const [editing, setEditing] = useState<string | null>(null)
+  const [kind, setKind] = useState<'task' | 'homework'>('task')
+  const [homework, setHomework] = useState<Homework | null>(null)
 
   const reset = () => {
     setDraft(blank)
@@ -186,7 +194,8 @@ function Together({ plan, promised, who, change, start }: {
       days: draft.days.includes(day) ? draft.days.filter((d) => d !== day) : [...draft.days, day],
     })
 
-  const stamp = (by: Who) => change({ [`stamps/${by}`]: plan.stamps[by] ? null : plan.rev })
+  // 엄마/아빠를 아직 고르지 않은 예전 연결 기기('adult')는 둘 중 어느 쪽이든 찍을 수 있습니다.
+  const canStamp = (by: Who) => who === null || who === by || (who === 'adult' && by !== 'child')
 
   return (
     <div className="together">
@@ -201,6 +210,16 @@ function Together({ plan, promised, who, change, start }: {
           />
         </label>
 
+        <fieldset>
+          <legend>무엇을 넣을까요?</legend>
+          {([['task', '요일마다 할 일'], ['homework', '숙제']] as const).map(([id, label]) => (
+            <button key={id} type="button" className="chip wide" aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>
+          ))}
+        </fieldset>
+
+        {kind === 'homework' ? (
+          <HomeworkForm key={homework?.id ?? 'new'} editing={homework} today={today} change={change} close={() => setHomework(null)} />
+        ) : (
         <form onSubmit={submit}>
           <h2>{editing ? '할 일 고치기' : '무엇을 해 볼까?'}</h2>
           {!editing && (
@@ -244,9 +263,15 @@ function Together({ plan, promised, who, change, start }: {
             {editing && <button type="button" onClick={reset}>취소</button>}
           </div>
         </form>
+        )}
       </section>
 
       <section>
+        <HomeworkList plan={plan} change={change} edit={(item) => {
+          setKind('homework')
+          setHomework(item)
+          window.scrollTo({ top: 0 })
+        }} />
         <h2>우리가 정한 계획</h2>
         {plan.tasks.length === 0 ? (
           <p>아직 비어 있어요. 아이가 하고 싶은 일부터 하나 넣어 보세요.</p>
@@ -261,6 +286,7 @@ function Together({ plan, promised, who, change, start }: {
                     <small>{task.days.length === 7 ? '매일' : WEEK.filter((d) => task.days.includes(d)).map((d) => DAY_NAMES[d]).join(' ')}</small>
                   </span>
                   <button type="button" aria-label={`${task.title} 고치기`} onClick={() => {
+                    setKind('task')
                     setEditing(task.id)
                     setDraft({ icon: task.icon, title: task.title, days: task.days })
                     window.scrollTo({ top: 0 })
@@ -270,11 +296,11 @@ function Together({ plan, promised, who, change, start }: {
               ))}
             </ul>
             <div className="promise">
-              <h3>{promised ? '약속했어요!' : '둘 다 좋으면 도장을 찍어요'}</h3>
+              <h3>{promised ? '약속했어요!' : '모두 좋으면 도장을 찍어요'}</h3>
               <div className="stamps">
-                {([['child', plan.childName || '아이'], ['adult', '어른']] as const).map(([by, label]) => (
+                {([['child', plan.childName || WHO_NAMES.child], ...PARENTS.map((id) => [id, WHO_NAMES[id]] as const)] as const).map(([by, label]) => (
                   <button key={by} type="button" aria-pressed={plan.stamps[by]} aria-label={`${label} 도장`}
-                    disabled={who !== null && who !== by} onClick={() => stamp(by)}>
+                    disabled={!canStamp(by)} onClick={() => change(toggleStamp(plan, by))}>
                     <span className={plan.stamps[by] ? 'seal on' : 'seal'} aria-hidden="true">{plan.stamps[by] ? '약속' : ''}</span>
                     {label}
                   </button>
@@ -282,7 +308,7 @@ function Together({ plan, promised, who, change, start }: {
               </div>
               {promised
                 ? <button type="button" className="primary" onClick={start}>오늘 할 일 보기</button>
-                : <p className="hint">할 일을 바꾸면 도장을 다시 찍어요.{who && ' 각자 자기 기기에서 찍어요.'}</p>}
+                : <p className="hint">아이와, 엄마나 아빠 중 한 명이 찍으면 시작해요. 할 일을 바꾸면 도장을 다시 찍어요.{who && ' 각자 자기 기기에서 찍어요.'}</p>}
             </div>
           </>
         )}
@@ -294,7 +320,10 @@ function Together({ plan, promised, who, change, start }: {
 function Week({ plan, today }: { plan: Plan; today: Date }) {
   const days = weekOf(today)
   const todayKey = dateKey(today)
-  const total = days.reduce((sum, day) => sum + (plan.done[dateKey(day)]?.length ?? 0), 0)
+  const homeworkDays = plan.homework.flatMap((homework) => homework.items.map((item) => item.doneOn))
+  const countOn = (key: string) =>
+    (plan.done[key]?.length ?? 0) + homeworkDays.filter((doneOn) => doneOn === key).length
+  const total = days.reduce((sum, day) => sum + countOn(dateKey(day)), 0)
   return (
     <section>
       <div className="heading">
@@ -303,7 +332,7 @@ function Week({ plan, today }: { plan: Plan; today: Date }) {
       <ol className="week">
         {days.map((day) => {
           const key = dateKey(day)
-          const count = plan.done[key]?.length ?? 0
+          const count = countOn(key)
           return (
             <li key={key} aria-current={key === todayKey ? 'date' : undefined}>
               <span className="day">{DAY_NAMES[day.getDay()]} <small>{day.getDate()}일</small></span>
