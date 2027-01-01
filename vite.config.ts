@@ -11,7 +11,7 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rolldownOptions: {
-      input: { main: page('./index.html'), planner: page('./planner/index.html') },
+      input: { main: page('./index.html'), planner: page('./planner/index.html'), game: page('./game/index.html') },
     },
   },
 })
