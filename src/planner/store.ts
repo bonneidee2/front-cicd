@@ -98,7 +98,10 @@ export function toPlan(board: Board): Plan {
   }
 }
 
-export const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
+let made = 0
+/** 이름순이 만든 순서가 되도록, 같은 순간에 여러 개를 만들어도 번호가 이어집니다. */
+export const newId = () =>
+  `${Date.now()}-${String(made++ % 10_000).padStart(4, '0')}-${Math.random().toString(36).slice(2, 10)}`
 
 export const saveTask = ({ id, icon, title, days }: Task): Changes => ({
   [`tasks/${id}`]: { icon, title, days: days.join('') },

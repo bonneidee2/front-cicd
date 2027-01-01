@@ -17,7 +17,7 @@ ul, ol { list-style: none; }
 h1, h2, h3 { font-weight: 400; line-height: 1.25; }
 h2 { font-size: 1.5rem; }
 h3 { font-size: 1.25rem; }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button {
   min-height: 44px;
   padding: 0.4rem 0.9rem;
@@ -102,6 +102,8 @@ main {
 .tick { display: grid; place-items: center; flex: none; width: 2.2rem; height: 2.2rem; border: 2px solid var(--line); border-radius: 50%; }
 .tick.on { border-color: var(--seal); color: var(--seal); }
 .homework-list { margin-bottom: 2rem; }
+form > .hint { margin: 0.75rem 0 0; }
+.draft { margin: 1rem 0; padding: 1rem; border: 2px solid var(--line); border-radius: 18px; }
 .subject { padding-inline: 0.8rem; }
 .items { display: grid; justify-items: start; }
 .items div { display: flex; gap: 0.4rem; width: 100%; }
@@ -112,8 +114,9 @@ main {
 label, fieldset { display: block; margin: 0 0 1rem; }
 fieldset { display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; padding: 0; border: 0; }
 legend { padding: 0 0 0.25rem; }
-input { display: block; width: 100%; min-height: 48px; padding: 0.4rem 0.8rem; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
-input::placeholder { color: #66807a; }
+input, textarea { display: block; width: 100%; min-height: 48px; padding: 0.4rem 0.8rem; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
+textarea { resize: vertical; }
+input::placeholder, textarea::placeholder { color: #66807a; }
 .name { margin-bottom: 1.75rem; }
 .ideas { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.75rem 0 1rem; }
 .chip { min-width: 44px; padding: 0.3rem; }

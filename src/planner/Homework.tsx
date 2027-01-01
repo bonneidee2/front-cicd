@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import {
-  PLACES, dateKey, left, newId, openHomework, removeHomework, saveHomework, type Changes, type Homework, type HomeworkItem, type Plan,
+  PLACES, dateKey, left, newId, openHomework, removeHomework, saveHomework, type Changes, type Homework, type HomeworkItem, type Place,
+  type Plan,
 } from './store.ts'
+import { parseHomework } from './parseHomework.ts'
 
 const SUBJECTS = ['국어', '수학', '영어', '과학', '사회']
-const MAX_ITEMS = 20
 
 const shortDate = (key: string) => `${Number(key.slice(5, 7))}월 ${Number(key.slice(8))}일`
 
@@ -66,7 +67,18 @@ export function HomeworkToday({ plan, today, watching, change }: {
   )
 }
 
-const newItem = (): HomeworkItem => ({ id: newId(), text: '' })
+type Draft = Omit<Homework, 'place'> & { place: Place | null }
+
+const newItem = (text = ''): HomeworkItem => ({ id: newId(), text })
+const newDraft = (): Draft => ({ id: newId(), place: null, subject: '', due: '', items: [newItem()] })
+
+/** 빈 내용은 빼고, 빠진 칸이 있으면 null */
+function finished(draft: Draft): Homework | null {
+  const items = draft.items.map((item) => ({ ...item, text: item.text.trim() })).filter((item) => item.text)
+  const subject = draft.subject.trim()
+  if (!draft.place || !subject || !draft.due || items.length === 0) return null
+  return { ...draft, place: draft.place, subject, items }
+}
 
 export function HomeworkForm({ editing, today, change, close }: {
   editing: Homework | null
@@ -75,81 +87,134 @@ export function HomeworkForm({ editing, today, change, close }: {
   /** 저장하거나 취소한 뒤 */
   close: () => void
 }) {
-  const [place, setPlace] = useState(editing?.place ?? null)
-  const [subject, setSubject] = useState(editing?.subject ?? '')
-  const [custom, setCustom] = useState(editing !== null && !SUBJECTS.includes(editing.subject))
-  const [items, setItems] = useState(() => editing?.items ?? [newItem()])
-  const [due, setDue] = useState(editing?.due ?? '')
+  const [text, setText] = useState('')
+  const [drafts, setDrafts] = useState<Draft[]>(editing ? [editing] : [])
+  const [message, setMessage] = useState('')
 
-  const filled = items.map((item) => ({ ...item, text: item.text.trim() })).filter((item) => item.text)
-  const ready = place !== null && subject.trim() !== '' && filled.length > 0 && due !== ''
+  const ready = drafts.map(finished).filter((homework) => homework !== null)
+  const complete = drafts.length > 0 && ready.length === drafts.length
+
+  const split = () => {
+    const parsed = parseHomework(text, today)
+    setDrafts(parsed.map((homework) => ({ ...homework, id: newId(), items: homework.items.map((item) => newItem(item)) })))
+    setMessage(parsed.length > 0 ? '' : '숙제 내용을 찾지 못했어요. 내용을 조금 더 적어 주세요.')
+  }
+
+  const edit = (id: string, next: Partial<Draft>) =>
+    setDrafts(drafts.map((draft) => {
+      if (draft.id === id) return { ...draft, ...next }
+      // 학원/학교와 마감일은 보통 같으므로 아직 빈 다른 숙제에도 채워 줍니다.
+      return { ...draft, place: draft.place ?? next.place ?? null, due: draft.due || next.due || '' }
+    }))
+
+  const reset = () => {
+    setText('')
+    setDrafts([])
+    setMessage('')
+    close()
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!ready) return
-    change(saveHomework({ id: editing?.id ?? newId(), place, subject: subject.trim(), due, items: filled }, editing))
-    close()
-    setPlace(null)
-    setSubject('')
-    setCustom(false)
-    setItems([newItem()])
-    setDue('')
+    if (!complete) return
+    change(Object.assign({}, ...ready.map((homework) => saveHomework(homework, editing))))
+    reset()
   }
-  const addItem = () => setItems([...items, newItem()])
 
   return (
     <form onSubmit={submit}>
       <h2>{editing ? '숙제 고치기' : '어떤 숙제가 있어?'}</h2>
+      {!editing && (
+        <>
+          <label>
+            숙제를 한 번에 붙여 넣어요
+            <textarea value={text} rows={5} placeholder={'예: [수학학원] 금요일까지\n12~13쪽 풀기, 오답 고치기\n영어: 단어 20개 외우기'}
+              onChange={(e) => setText(e.target.value)} />
+          </label>
+          <div className="actions">
+            <button type="button" className={drafts.length > 0 ? '' : 'primary'} disabled={!text.trim()} onClick={split}>
+              {drafts.length > 0 ? '다시 나누기' : '나눠 보기'}
+            </button>
+            {drafts.length === 0 && <button type="button" onClick={() => setDrafts([newDraft()])}>직접 쓰기</button>}
+          </div>
+          {message && <p className="hint" role="status">{message}</p>}
+          {drafts.length > 0 && text.trim() && <p className="hint">맞게 나눴는지 보고, 빈 곳을 채워 주세요.</p>}
+        </>
+      )}
+      {drafts.map((draft, index) => (
+        <HomeworkFields key={draft.id} draft={draft} today={editing ? null : today}
+          name={drafts.length > 1 ? `숙제 ${index + 1}` : '숙제'}
+          edit={(next) => edit(draft.id, next)}
+          remove={editing ? null : () => setDrafts(drafts.filter((other) => other.id !== draft.id))} />
+      ))}
+      {drafts.length > 0 && (
+        <div className="actions">
+          <button type="submit" className="primary" disabled={!complete}>
+            {editing ? '고친 내용 저장' : drafts.length > 1 ? `숙제 ${drafts.length}개 넣기` : '숙제 넣기'}
+          </button>
+          <button type="button" onClick={reset}>취소</button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+function HomeworkFields({ draft, today, name, edit, remove }: {
+  draft: Draft
+  /** 새 숙제면 오늘 이전 마감일을 막습니다. */
+  today: Date | null
+  name: string
+  edit: (next: Partial<Draft>) => void
+  remove: (() => void) | null
+}) {
+  const [custom, setCustom] = useState(draft.subject !== '' && !SUBJECTS.includes(draft.subject))
+  const { items } = draft
+
+  return (
+    <div className="draft" role="group" aria-label={name}>
+      <div className="heading">
+        <h3>{name}</h3>
+        {remove && <button type="button" aria-label={`${name} 빼기`} onClick={remove}>빼기</button>}
+      </div>
       <fieldset>
         <legend>어디 숙제예요?</legend>
         {(['academy', 'school'] as const).map((id) => (
-          <button key={id} type="button" className="chip wide" aria-pressed={place === id} onClick={() => setPlace(id)}>{PLACES[id]}</button>
+          <button key={id} type="button" className="chip wide" aria-pressed={draft.place === id} onClick={() => edit({ place: id })}>{PLACES[id]}</button>
         ))}
       </fieldset>
-      {place && (
-        <fieldset>
-          <legend>과목</legend>
-          {SUBJECTS.map((name) => (
-            <button key={name} type="button" className="chip subject" aria-pressed={!custom && subject === name}
-              onClick={() => { setSubject(name); setCustom(false) }}>{name}</button>
-          ))}
-          <button type="button" className="chip subject" aria-pressed={custom}
-            onClick={() => { if (!custom) { setSubject(''); setCustom(true) } }}>직접 쓰기</button>
-          {custom && (
-            <input aria-label="과목 이름" value={subject} maxLength={15} placeholder="예: 피아노"
-              onChange={(e) => setSubject(e.target.value)} />
-          )}
-        </fieldset>
-      )}
-      {place && subject.trim() && (
-        <>
-          <fieldset className="items">
-            <legend>내용 (따로 체크할 것은 나눠서 써요)</legend>
-            {items.map((item, index) => (
-              <div key={item.id}>
-                <input aria-label={`내용 ${index + 1}`} value={item.text} maxLength={60}
-                  placeholder={index === 0 ? '예: 수학 익힘책 12~13쪽' : '예: 틀린 문제 다시 풀기'}
-                  onChange={(e) => setItems(items.map((i) => (i.id === item.id ? { ...i, text: e.target.value } : i)))} />
-                {items.length > 1 && (
-                  <button type="button" aria-label={`내용 ${index + 1} 빼기`}
-                    onClick={() => setItems(items.filter((i) => i.id !== item.id))}>빼기</button>
-                )}
-              </div>
-            ))}
-            {items.length < MAX_ITEMS && <button type="button" onClick={addItem}>+ 하나 더</button>}
-          </fieldset>
-          <label>
-            언제까지 해요?
-            <input type="date" value={due} min={editing ? undefined : dateKey(today)} required
-              onChange={(e) => setDue(e.target.value)} />
-          </label>
-        </>
-      )}
-      <div className="actions">
-        <button type="submit" className="primary" disabled={!ready}>{editing ? '고친 내용 저장' : '숙제 넣기'}</button>
-        {editing && <button type="button" onClick={close}>취소</button>}
-      </div>
-    </form>
+      <fieldset>
+        <legend>과목</legend>
+        {SUBJECTS.map((subject) => (
+          <button key={subject} type="button" className="chip subject" aria-pressed={!custom && draft.subject === subject}
+            onClick={() => { edit({ subject }); setCustom(false) }}>{subject}</button>
+        ))}
+        <button type="button" className="chip subject" aria-pressed={custom}
+          onClick={() => { if (!custom) { edit({ subject: '' }); setCustom(true) } }}>다른 과목</button>
+        {custom && (
+          <input aria-label="과목 이름" value={draft.subject} maxLength={15} placeholder="예: 피아노"
+            onChange={(e) => edit({ subject: e.target.value })} />
+        )}
+      </fieldset>
+      <fieldset className="items">
+        <legend>내용 (하나씩 따로 체크해요)</legend>
+        {items.map((item, index) => (
+          <div key={item.id}>
+            <input aria-label={`내용 ${index + 1}`} value={item.text} maxLength={100} placeholder="예: 익힘책 12~13쪽"
+              onChange={(e) => edit({ items: items.map((i) => (i.id === item.id ? { ...i, text: e.target.value } : i)) })} />
+            {items.length > 1 && (
+              <button type="button" aria-label={`내용 ${index + 1} 빼기`}
+                onClick={() => edit({ items: items.filter((i) => i.id !== item.id) })}>빼기</button>
+            )}
+          </div>
+        ))}
+        <button type="button" onClick={() => edit({ items: [...items, newItem()] })}>+ 하나 더</button>
+      </fieldset>
+      <label>
+        언제까지 해요?
+        <input type="date" value={draft.due} min={today ? dateKey(today) : undefined} required
+          onChange={(e) => edit({ due: e.target.value })} />
+      </label>
+    </div>
   )
 }
 
