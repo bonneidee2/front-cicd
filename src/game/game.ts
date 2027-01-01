@@ -915,7 +915,7 @@ export class Game {
       const o = r.ray.origin, d = r.ray.direction, t = (0.9 - o.y) / d.y
       if (d.y < 0) want = Math.atan2(o.x + d.x * t - me.p.x, o.z + d.z * t - me.p.z)
     } else if (i.aim) want = Math.atan2(i.aim.x, i.aim.y)
-    else if (i.fire) { const t = this.nearest(me.p.x, me.p.z, me.hero.range + 4); if (t) want = this.lead(t) }
+    else if (i.fire) { const t = this.nearest(me.p.x, me.p.z, me.hero.range + 8); if (t) want = this.lead(t) }
     const mv = Math.hypot(i.mx, i.my)
     if (want === null && mv > 0.1) want = Math.atan2(i.mx, i.my)
     if (want !== null && !me.leap) me.face += angDiff(want, me.face) * damp(i.fire ? 34 : 17, dt)
@@ -941,7 +941,12 @@ export class Game {
       const sp = me.hero.speed * m.speed * (i.fire ? 0.82 : 1), k = damp(13, dt)
       me.v.x += (i.mx * sp - me.v.x) * k
       me.v.z += (i.my * sp - me.v.z) * k
-      if (i.fire && me.cd <= 0) this.attack()
+      if (i.fire && me.cd <= 0) {
+        // 몸이 도는 중이어도 조준한 쪽으로 정확히 나가야 이동하며 뒤로 쏠 수 있습니다.
+        if (want !== null) me.face = want
+        this.attack()
+        i.flick = null
+      }
     }
     me.p.x += me.v.x * dt
     me.p.z += me.v.z * dt
@@ -982,7 +987,15 @@ export class Game {
     b.position.y += me.roll > 0 ? Math.sin((1 - me.roll / 0.3) * Math.PI) * 0.7 : 0
     const q = me.squash * 0.28 * Math.cos(me.squash * 9)
     b.scale.set(1 + q, 1 - q, 1 + q)
-    if (r.legL && r.legR) { r.legL.rotation.x = s * 0.9 * run; r.legR.rotation.x = -s * 0.9 * run }
+    if (r.legL && r.legR) {
+      // 상체는 조준 방향, 다리는 이동 방향. 뒤로 갈 때는 뒷걸음질합니다.
+      const back = lz < -0.1 ? -1 : 1, hip = run > 0.1 ? clamp(Math.atan2(lx * back, lz * back), -1.3, 1.3) : 0
+      for (const [leg, k] of [[r.legL, 1], [r.legR, -1]] as const) {
+        leg.rotation.order = 'YXZ'
+        leg.rotation.y += (hip - leg.rotation.y) * damp(16, dt)
+        leg.rotation.x = s * 0.9 * run * k * back
+      }
+    }
     const up = me.leap || me.storm > 0 ? -2.6 : 0
     const wave = this.state === 'menu' ? Math.max(0, Math.sin(this.menuT * 1.1)) : 0
     if (r.armR) { r.armR.rotation.x = up || -s * 0.6 * run - Math.sin(me.swing * Math.PI) * 1.9; r.armR.rotation.z = 0 }

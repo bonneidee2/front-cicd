@@ -12,6 +12,8 @@ export class Input {
   mouse: { x: number; y: number } | null = null
   /** 공격 스틱 방향. null이면 자동 조준 */
   aim: { x: number; y: number } | null = null
+  /** 공격 스틱을 튕기고 바로 떼어도 한 발은 나가도록 기억해 둔 방향 */
+  flick: { x: number; y: number; until: number } | null = null
   touch = matchMedia('(pointer: coarse)').matches
   onDodge = () => {}
   onUlt = () => {}
@@ -66,7 +68,13 @@ export class Input {
     })
     const up = (e: PointerEvent) => {
       if (e.pointerType === 'mouse') { if (e.button === 0) this.mouseFire = false; return }
-      for (const k of ['move', 'shoot'] as const) if (this[k]?.id === e.pointerId) { this[k] = null; this.draw(k, null) }
+      for (const k of ['move', 'shoot'] as const) {
+        const s = this[k]
+        if (s?.id !== e.pointerId) continue
+        if (k === 'shoot' && e.type === 'pointerup' && Math.hypot(s.x, s.y) > 0.3) this.flick = { x: s.x, y: s.y, until: performance.now() + 600 }
+        this[k] = null
+        this.draw(k, null)
+      }
     }
     addEventListener('pointerup', up)
     addEventListener('pointercancel', up)
@@ -90,6 +98,7 @@ export class Input {
   release() {
     this.keys.clear()
     this.mouseFire = false
+    this.flick = null
     this.move = this.shoot = null
     this.draw('move', null)
     this.draw('shoot', null)
@@ -107,6 +116,8 @@ export class Input {
     this.fire = this.mouseFire || auto || !!this.shoot
     const s = this.shoot
     this.aim = s && Math.hypot(s.x, s.y) > 0.3 ? { x: s.x, y: s.y } : null
+    if (this.flick && (s || performance.now() > this.flick.until)) this.flick = null
+    if (this.flick) { this.fire = true; this.aim = this.flick }
     if (auto) this.mouse = null
   }
 }
