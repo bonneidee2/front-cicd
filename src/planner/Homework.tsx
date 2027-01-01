@@ -1,16 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import {
-  PLACES, checksOf, dateKey, left, newId, newItem, openHomework, removeHomework, saveHomework, type Changes, type Homework, type HomeworkItem, type ItemKind,
+  PLACES, checksOf, dateKey, daysLeft, left, newId, newItem, openHomework, removeHomework, saveHomework, type Changes, type Homework, type HomeworkItem, type ItemKind,
   type Plan,
 } from './store.ts'
+import { homeworkMarks } from './marks.ts'
+import { PlannerRow } from './PlannerRow.tsx'
 import { parseHomework } from './parseHomework.ts'
 
 const SUBJECTS = ['국어', '수학', '영어', '과학', '사회']
 
 const shortDate = (key: string) => `${Number(key.slice(5, 7))}월 ${Number(key.slice(8))}일`
 
-function dueLabel(due: string, today: Date): string {
-  const days = Math.round((new Date(`${due}T00:00:00`).getTime() - today.getTime()) / 86_400_000)
+function dueLabel(days: number): string {
   if (days < 0) return `${-days}일 지났어요`
   if (days === 0) return '오늘까지'
   if (days === 1) return '내일까지'
@@ -27,40 +28,38 @@ export function HomeworkToday({ plan, today, watching, change }: {
   const list = openHomework(plan, today)
   if (list.length === 0) return null
 
+  const marks = homeworkMarks(list)
+
   return (
     <section className="homework">
-      <h2>숙제</h2>
       <ul>
         {list.map((homework) => {
           const remaining = left(homework)
           const late = remaining > 0 && homework.due < key
           return (
             <li key={homework.id}>
-              <div className="heading">
-                <h3>{PLACES[homework.place]} {homework.subject}</h3>
+              <div className="row-head">
+                <h2>{PLACES[homework.place]} {homework.subject}</h2>
                 <p className={late ? 'late' : 'count'}>
-                  {remaining === 0 ? '다 했어요!' : `${shortDate(homework.due)} · ${dueLabel(homework.due, today)} · ${remaining}개 남음`}
+                  {remaining === 0 ? '다 했어요!' : `${shortDate(homework.due)} · ${dueLabel(daysLeft(homework.due, today))} · ${remaining}개 남음`}
                 </p>
               </div>
               <ul>
-                {homework.items.map((item) => item.kind !== 'check' ? (
-                  <li key={item.id} className={item.kind}>
-                    {item.kind === 'tip' ? <><span aria-hidden="true">💡</span>{item.text}</> : <h4>{item.text}</h4>}
-                  </li>
-                ) : (
-                  <li key={item.id}>
-                    <button type="button" aria-pressed={!!item.doneOn} disabled={watching}
-                      onClick={() => change({ [`homeworkDone/${homework.id}/${item.id}`]: item.doneOn ? null : key })}>
-                      <span className={item.doneOn ? 'tick on' : 'tick'} aria-hidden="true">{item.doneOn ? '✓' : ''}</span>
-                      <span className="title">
+                {homework.items.map((item) => {
+                  if (item.kind === 'tip') return <li key={item.id} className="tip">{item.text}</li>
+                  if (item.kind === 'heading') {
+                    return <li key={item.id} className={marks.get(item.id)}><h3 className="tape">{item.text}</h3></li>
+                  }
+                  return (
+                    <li key={item.id} className={marks.get(item.id)}>
+                      <PlannerRow on={!!item.doneOn} disabled={watching}
+                        toggle={() => change({ [`homeworkDone/${homework.id}/${item.id}`]: item.doneOn ? null : key })}
+                        note={item.doneOn && `${shortDate(item.doneOn)}에 했어요${item.doneOn > homework.due ? ' (마감 지남)' : ''}`}>
                         {item.text}
-                        {item.doneOn && (
-                          <small>{shortDate(item.doneOn)}에 했어요{item.doneOn > homework.due ? ' (마감 지남)' : ''}</small>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                      </PlannerRow>
+                    </li>
+                  )
+                })}
               </ul>
             </li>
           )
@@ -165,7 +164,6 @@ export function HomeworkForm({ editing, today, change, close }: {
             <legend>체크할 내용 {checks}개로 나눴어요</legend>
             {items.map((item) => (
               <div key={item.id} className={item.kind}>
-                {item.kind === 'tip' && <span aria-hidden="true">💡</span>}
                 <textarea aria-label={nameOf(item)} value={item.text} maxLength={120} rows={Math.max(1, Math.ceil(item.text.length / 20))}
                   placeholder={item.kind === 'check' ? '예: 익힘책 12~13쪽' : ITEM_NAMES[item.kind]}
                   onChange={(e) => setItems(items.map((i) => (i.id === item.id ? { ...i, text: e.target.value } : i)))} />

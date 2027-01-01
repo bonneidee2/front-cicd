@@ -144,6 +144,10 @@ export function dateKey(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
 }
 
+/** 오늘부터 마감일까지 남은 날. 지났으면 음수입니다. */
+export const daysLeft = (due: string, today: Date) =>
+  Math.round((new Date(`${due}T00:00:00`).getTime() - today.getTime()) / 86_400_000)
+
 export function weekOf(date: Date): Date[] {
   const monday = date.getDate() - ((date.getDay() + 6) % 7)
   return WEEK.map((_, i) => new Date(date.getFullYear(), date.getMonth(), monday + i))

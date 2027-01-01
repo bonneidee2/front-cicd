@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { markClass } from './marks.ts'
+import { PlannerRow } from './PlannerRow.tsx'
 import Family from './Family.tsx'
 import { HomeworkForm, HomeworkList, HomeworkToday } from './Homework.tsx'
 import {
-  DAY_NAMES, PARENTS, WEEK, WHO_NAMES, dateKey, newId, openHomework, removeTask, saveTask, toPlan, toggleStamp, weekOf,
+  DAY_NAMES, PARENTS, PLACES, WEEK, WHO_NAMES, dateKey, daysLeft, left, newId, openHomework, removeTask, saveTask, toPlan, toggleStamp, weekOf,
   type Changes, type Homework, type Plan, type Task, type Who,
 } from './store.ts'
 import { takeInvite, useBoard, type Link } from './sync.ts'
@@ -46,23 +48,31 @@ export default function Planner() {
     sync.canSync && invite && !sync.link ? 'family' : promised || openHomework(plan, today).length > 0 ? 'today' : 'plan',
   )
 
+  const daily = (
+    <Today plan={plan} today={today} promised={promised} who={who} change={sync.change} openPlan={() => setTab('plan')} />
+  )
+  const next = plan.homework.find((homework) => left(homework) > 0)
+  const tabs: [Tab, string][] = [['today', '오늘'], ['plan', '같이 계획'], ['week', '이번 주']]
+  if (sync.canSync) tabs.push(['family', !sync.link ? '기기 연결' : sync.waiting ? '연결 중…' : '연결됨'])
+
   return (
     <div className="board">
       <header>
         <div>
           <p className="date">
-            {today.getMonth() + 1}월 {today.getDate()}일 {DAY_NAMES[today.getDay()]}요일
+            {today.getFullYear()}년 {today.getMonth() + 1}월 {today.getDate()}일 {DAY_NAMES[today.getDay()]}요일
           </p>
           <h1>{plan.childName ? `${plan.childName}의 약속판` : '우리 약속판'}</h1>
         </div>
-        {sync.canSync && (
-          <button type="button" aria-current={tab === 'family' ? 'page' : undefined} onClick={() => setTab('family')}>
-            {!sync.link ? '기기 연결' : sync.waiting ? '연결 기다리는 중' : '연결됨'}
-          </button>
+        {next && (
+          <p className="d-day">
+            {PLACES[next.place]} {next.subject}
+            <b>{dDay(daysLeft(next.due, today))}</b>
+          </p>
         )}
       </header>
       <nav aria-label="화면">
-        {([['today', '오늘'], ['plan', '같이 계획'], ['week', '이번 주']] as const).map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
             {label}
           </button>
@@ -75,10 +85,12 @@ export default function Planner() {
           </p>
         )}
         {tab === 'today' && (
-          <>
+          <div className="sections">
+            {/* 숙제는 길어질 수 있어 매일 할 일을 먼저 둡니다. 약속 전이면 숙제가 먼저입니다. */}
+            {promised && daily}
             <HomeworkToday plan={plan} today={today} watching={who !== null && who !== 'child'} change={sync.change} />
-            <Today plan={plan} today={today} promised={promised} who={who} change={sync.change} openPlan={() => setTab('plan')} />
-          </>
+            {!promised && daily}
+          </div>
         )}
         {tab === 'plan' && <Together plan={plan} today={today} promised={promised} who={who} change={sync.change} start={() => setTab('today')} />}
         {tab === 'week' && <Week plan={plan} today={today} />}
@@ -90,6 +102,8 @@ export default function Planner() {
     </div>
   )
 }
+
+const dDay = (days: number) => (days === 0 ? 'D-day' : days > 0 ? `D-${days}` : `D+${-days}`)
 
 function Today({ plan, today, promised, who, change, openPlan }: {
   plan: Plan
@@ -129,26 +143,24 @@ function Today({ plan, today, promised, who, change, openPlan }: {
 
   return (
     <section>
-      <div className="heading">
-        <h2>{complete ? '오늘 약속을 다 지켰어요!' : watching ? '아이가 확인하고 있어요' : '다 했으면 눌러서 도장 쾅!'}</h2>
+      <div className="row-head">
+        <h2>{complete ? '오늘 약속을 다 지켰어요!' : watching ? '아이가 확인하고 있어요' : '오늘 한 것에 줄 긋기'}</h2>
         <p className="count" aria-live="polite">{tasks.length}개 중 {count}개</p>
       </div>
       <ul className="today">
         {tasks.map((task) => {
           const checked = done.includes(task.id)
           return (
-            <li key={task.id}>
-              <button type="button" aria-pressed={checked} disabled={watching} onClick={() => toggle(task.id)}>
-                <span className="icon" aria-hidden="true">{task.icon}</span>
-                <span className="title">{task.title}</span>
-                <span className={checked ? 'seal on' : 'seal'} aria-hidden="true">{checked ? '했어요' : ''}</span>
-              </button>
+            <li key={task.id} className={markClass(0)}>
+              <PlannerRow on={checked} disabled={watching} toggle={() => toggle(task.id)}>
+                <span aria-hidden="true">{task.icon}</span> {task.title}
+              </PlannerRow>
             </li>
           )
         })}
       </ul>
       {watching
-        ? <p className="hint">도장은 아이 기기에서만 찍을 수 있어요.</p>
+        ? <p className="hint">체크는 아이 기기에서만 할 수 있어요.</p>
         : count > 0 && <p className="hint">잘못 눌렀으면 한 번 더 눌러요.</p>}
     </section>
   )
@@ -243,7 +255,7 @@ function Together({ plan, today, promised, who, change, start }: {
           <fieldset>
             <legend>그림</legend>
             {ICONS.map((icon) => (
-              <button key={icon} type="button" className="chip" aria-label={`그림 ${icon}`}
+              <button key={icon} type="button" className="chip picture" aria-label={`그림 ${icon}`}
                 aria-pressed={draft.icon === icon} onClick={() => setDraft({ ...draft, icon })}>
                 {icon}
               </button>
@@ -317,6 +329,9 @@ function Together({ plan, today, promised, who, change, start }: {
   )
 }
 
+/** 하루에 기본으로 그리는 빈칸 수. 더 많이 하면 칸이 늘어납니다. */
+const CELLS = 8
+
 function Week({ plan, today }: { plan: Plan; today: Date }) {
   const days = weekOf(today)
   const todayKey = dateKey(today)
@@ -326,9 +341,7 @@ function Week({ plan, today }: { plan: Plan; today: Date }) {
   const total = days.reduce((sum, day) => sum + countOn(dateKey(day)), 0)
   return (
     <section>
-      <div className="heading">
-        <h2>{total ? `이번 주에 도장 ${total}개를 모았어요` : '이번 주 첫 도장을 기다려요'}</h2>
-      </div>
+      <h2>{total ? `이번 주에 ${total}개를 해냈어요` : '이번 주 첫 칸을 기다려요'}</h2>
       <ol className="week">
         {days.map((day) => {
           const key = dateKey(day)
@@ -336,8 +349,8 @@ function Week({ plan, today }: { plan: Plan; today: Date }) {
           return (
             <li key={key} aria-current={key === todayKey ? 'date' : undefined}>
               <span className="day">{DAY_NAMES[day.getDay()]} <small>{day.getDate()}일</small></span>
-              <span className="dots" aria-hidden="true">
-                {Array.from({ length: count }, (_, i) => <i key={i} />)}
+              <span className="cells" aria-hidden="true">
+                {Array.from({ length: Math.max(count, CELLS) }, (_, i) => <i key={i} className={i < count ? 'on' : undefined} />)}
               </span>
               <span>{count > 0 ? `${count}개` : key > todayKey ? '' : key === todayKey ? '아직이에요' : '0개'}</span>
             </li>

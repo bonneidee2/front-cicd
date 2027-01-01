@@ -17,6 +17,7 @@ Vite + React + TypeScript 프로젝트에 GitHub Actions CI/CD를 연습하는 �
 - 아이는 숙제 내용을 하나씩 체크합니다. 체크한 날짜가 남고, 숙제에는 약속 도장이 필요 없습니다.
 - 기본은 그 기기의 브라우저(localStorage)에만 저장합니다. Firebase 주소를 넣으면 가족 코드로 여러 기기를 연결할 수 있습니다.
 - 연결하면 아이 기기만 할 일을 확인할 수 있고, 엄마·아빠 기기는 보기만 합니다. 약속 도장은 각자 자기 기기에서 찍습니다.
+- 화면은 스터디 플래너 모양입니다 (모눈종이, 남색 잉크, 형광펜 세 가지 색). 색과 글꼴은 `src/planner/planner.css` 맨 위에 있습니다.
 - 코드: `planner/index.html`, `src/planner/`, `public/planner/` (매니페스트, 아이콘, 서비스 워커)
 
 ### 기기 연결 켜기 (Firebase Realtime Database)
