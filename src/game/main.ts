@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import './game.css'
 import { Sound } from './audio'
-import { HEROES, LAST_WAVE, LEVELS, type Upgrade } from './data'
+import { HEROES, LAST_WAVE, LEVELS, type Upgrade, STARS } from './data'
 import { FX } from './fx'
 import { Game, type Hud, type Mode } from './game'
 import type { Spot } from './world'
@@ -55,6 +55,13 @@ function boot() {
       el.classList.remove('pop')
       void el.offsetWidth
       el.classList.add('pop')
+    },
+    arm(a) {
+      show('arm', !!a)
+      if (!a) return
+      $('armN').textContent = `${a.name} ${'★'.repeat(a.lv)}`
+      $('armT').textContent = a.text
+      $('arm').style.setProperty('--c', STARS[a.lv - 1].css)
     },
     banner(title, sub) {
       const el = $('banner')

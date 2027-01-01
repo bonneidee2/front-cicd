@@ -295,6 +295,40 @@ const SPECS: Record<string, Spec> = {
     },
   },
 
+  // ── 무기: 손잡이가 아래, 날이 위. 길이는 1.3쯤 ──
+  w_hammer: { rim: 0xffd0a0, h: 1.3, shards: [0x8f8388], parts: () => ({ body: { at: [0, 0, 0], prims: [
+    { g: cyl(0.06, 0.07, 1.05, 8), c: 0x8a5a38, p: [0, -0.15, 0] }, { g: ball(0.09, 10), c: 0xe9b24a, m: 1, p: [0, -0.7, 0] },
+    { g: box(0.78, 0.42, 0.44), c: 0x8f8a98, m: 0.7, flat: true, p: [0, 0.5, 0] }, ...[-1, 1].map((k): Prim => ({ g: box(0.1, 0.52, 0.54), c: 0xe9b24a, m: 1, p: [0.36 * k, 0.5, 0] })),
+    { g: box(0.2, 0.2, 0.47), c: 0xff8a3c, e: 1.6, p: [0, 0.5, 0], r: [0, 0, Math.PI / 4] },
+  ] } }) },
+  w_needle: { rim: 0xc8f2ff, h: 1.3, shards: [0xbfeaff], parts: () => ({ body: { at: [0, 0, 0], prims: [
+    { g: cone(0.11, 1.25, 6), c: 0xbfeaff, e: 0.7, p: [0, 0.25, 0], flat: true }, { g: cyl(0.06, 0.08, 0.3, 8), c: 0x3d6fa8, p: [0, -0.5, 0] },
+    { g: ring(0.15, 0.045, 16), c: 0xe8f6ff, m: 0.8, p: [0, -0.77, 0] }, { g: ring(0.14, 0.045, 14), c: 0xe8f6ff, m: 0.8, p: [0, -0.35, 0], r: [Math.PI / 2, 0, 0] },
+    ...[0, 1, 2].map((i): Prim => ({ g: cone(0.07, 0.32, 5), c: 0x8fdcff, e: 1.1, p: [Math.cos(i * 2.094) * 0.15, -0.16, Math.sin(i * 2.094) * 0.15], r: [Math.sin(i * 2.094) * 0.5, 0, -Math.cos(i * 2.094) * 0.5], flat: true })),
+  ] } }) },
+  w_bell: { rim: 0xfff0a0, h: 1.3, shards: [0xe9b24a], parts: () => ({ body: { at: [0, 0, 0], prims: [
+    { g: cyl(0.05, 0.06, 0.75, 8), c: 0x7a3f6a, p: [0, -0.35, 0] }, { g: box(0.62, 0.09, 0.09), c: 0x7a3f6a, p: [0, 0.06, 0] },
+    ...[[-0.27, -0.1, 0.17], [0.27, -0.1, 0.17], [0, 0.32, 0.25]].flatMap(([x, y, q]): Prim[] => [
+      { g: ball(q, 16), c: 0xf0bd3f, m: 0.9, p: [x, y, 0] }, { g: ring(q, q * 0.16, 18), c: 0xffe9a0, m: 0.9, p: [x, y, 0], r: [Math.PI / 2, 0, 0] }, { g: ball(q * 0.3, 8), c: 0xfff3a0, e: 2, p: [x, y - q * 0.8, 0] },
+    ]),
+    { g: box(0.1, 0.34, 0.04), c: 0xff6f6f, p: [-0.05, -0.85, 0], r: [0, 0, 0.2] }, { g: box(0.1, 0.34, 0.04), c: 0x6fc3ff, p: [0.07, -0.85, 0], r: [0, 0, -0.2] },
+  ] } }) },
+  w_fan: { rim: 0xc8ffe8, h: 1.3, shards: [0x3fc79d], parts: () => ({ body: { at: [0, -0.35, 0], prims: [
+    ...[-3, -2, -1, 0, 1, 2, 3].flatMap((i): Prim[] => { const a = i * 0.27; return [
+      { g: box(0.05, 1.05, 0.05), c: 0x8a5a38, p: [Math.sin(a) * 0.5, Math.cos(a) * 0.5, 0], r: [0, 0, -a] },
+      { g: box(0.27, 0.58, 0.035), c: i % 2 ? 0x3fc79d : 0xf6ecdd, p: [Math.sin(a) * 0.74, Math.cos(a) * 0.74, i % 2 ? 0.02 : -0.02], r: [0, 0, -a] } ] }),
+    { g: ball(0.1, 10), c: 0xe9b24a, m: 1 }, { g: box(0.05, 0.3, 0.04), c: 0xff6f6f, p: [0, -0.2, 0] },
+  ] } }) },
+  w_ladle: { rim: 0xd0ffb0, h: 1.3, shards: [0xc98a4a], parts: () => ({ body: { at: [0, 0, 0], prims: [
+    { g: cyl(0.055, 0.07, 1.1, 8), c: 0xb87840, p: [0, -0.2, 0] }, { g: ball(0.1, 10), c: 0xd99a5a, p: [0, -0.77, 0] },
+    { g: ball(0.33, 18), c: 0xc98a4a, p: [0, 0.5, 0.08], s: [1, 1, 0.75] }, { g: ring(0.31, 0.055, 22), c: 0xe2ae70, p: [0, 0.5, 0.22] }, { g: ball(0.27, 16), c: 0x8fe86a, e: 1.3, p: [0, 0.5, 0.2], s: [1, 1, 0.4] },
+    { g: ball(0.07, 8), c: 0xeaffd0, e: 1.6, p: [0.08, 0.56, 0.31] },
+  ] } }) },
+  w_sling: { rim: 0xffe0a8, h: 1.3, shards: [0xffd84a], parts: () => ({ body: { at: [0, 0, 0], prims: [
+    { g: cyl(0.075, 0.09, 0.7, 8), c: 0x9a623c, p: [0, -0.42, 0] }, ...[-1, 1].flatMap((k): Prim[] => [{ g: cyl(0.055, 0.07, 0.58, 8), c: 0x9a623c, p: [0.17 * k, 0.1, 0], r: [0, 0, -0.55 * k] }, { g: ball(0.08, 10), c: 0xff7f93, p: [0.32 * k, 0.34, 0] }, { g: cyl(0.022, 0.022, 0.4, 5), c: 0xff7f93, p: [0.17 * k, 0.33, -0.08], r: [0, 0, Math.PI / 2] }]),
+    ...[0, 1, 2, 3, 4].map((i): Prim => ({ g: cone(0.1, 0.26, 4), c: 0xffd84a, e: 1.5, p: [-Math.sin(i * 1.257) * 0.13, 0.42 + Math.cos(i * 1.257) * 0.13, 0], r: [0, 0, i * 1.257], s: [1, 1, 0.5] })), { g: ball(0.1, 10), c: 0xffe88a, e: 1.5, p: [0, 0.42, 0], s: [1, 1, 0.6] },
+  ] } }) },
+
   // ── 적: 유적의 돌에 수정이 파고들어 깨어난 것들 ──
   pebble: {
     rim: 0xb083ff, h: 1.35, shards: [0x6a6178, 0x4b4458, 0xe05cff],
@@ -438,4 +472,17 @@ export function pinwheelGeo(): THREE.BufferGeometry {
   }
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3))
   return g
+}
+
+/** 떨어진 무기 위로 솟는 빛기둥 (아래가 밝고 위로 사라집니다) */
+export function beamGeo(): THREE.BufferGeometry {
+  const a = new THREE.CylinderGeometry(0.1, 0.24, 1, 12, 1, true).translate(0, 0.5, 0), b = new THREE.CircleGeometry(1.15, 24).rotateX(-Math.PI / 2).translate(0, 0.04, 0)
+  const tint = (g: THREE.BufferGeometry, f: (x: number, y: number, z: number) => number) => {
+    const p = g.attributes.position, c: number[] = []
+    for (let i = 0; i < p.count; i++) { const k = f(p.getX(i), p.getY(i), p.getZ(i)); c.push(k, k, k) }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3))
+  }
+  tint(a, (_x, y) => (y > 0.5 ? 0 : 0.8))
+  tint(b, (x, _y, z) => (Math.hypot(x, z) > 0.1 ? 0 : 0.9))
+  return mergeGeometries([a, b])
 }

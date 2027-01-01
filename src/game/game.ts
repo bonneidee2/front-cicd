@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import type { Sfx, Sound } from './audio'
-import { baseMods, FOES, HEROES, LAST_WAVE, LEVELS, UPGRADES, waveFoes, type Foe, type Hero, type Mods, type Upgrade } from './data'
+import { baseMods, FOES, HEROES, LAST_WAVE, LEVELS, STARS, UPGRADES, waveFoes, WEAPONS, type Foe, type Hero, type Mods, type Upgrade, type Weapon } from './data'
 import { ELEM, FIRE, FX, G, GLOW, SMOKE, PETALS, SPARK, type Elem, type GroundHandle } from './fx'
 import type { Input } from './input'
 import type { Link } from './net'
-import { makeRig, pinwheelGeo, shardsOf, type Rig } from './models'
+import { beamGeo, makeRig, pinwheelGeo, shardsOf, type Rig } from './models'
 import type { Post } from './post'
 import { angDiff, clamp, damp, lerp, rand, type RGB } from './util'
 import { ARENA, type Obstacle, type Spot, type World } from './world'
@@ -43,6 +43,9 @@ class Player {
   orbs: THREE.Mesh[] = []
   orbCd = new Map<number, number>()
   ring: GroundHandle | null = null
+  /** 주운 무기. 영웅 곁에 떠서 함께 싸웁니다. */
+  arm: { w: Weapon; lv: number; rig: Rig } | null = null
+  armCd = 0
   /** 쓰러졌을 때 친구가 일으킨 정도 0~1 */
   rev = 0
   /** 손님 기기: 방장이 알려 준 위치 */
@@ -64,6 +67,7 @@ type Enemy = {
 type Shot = { x: number; y: number; z: number; vx: number; vz: number; r: number; life: number; dmg: number; elem: Elem; foe: boolean; pierce: number; hit: Set<number>; heavy: boolean; mesh: THREE.Mesh; puff: number; id: number; owner: Player | null; burst: number; back: boolean; turned: boolean; full: number }
 type ShotOpt = { r: number; life: number; dmg: number; elem: Elem; foe?: boolean; pierce?: number; heavy?: boolean; size?: number; y?: number; burst?: number; back?: number }
 type Mote = { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; heal: boolean }
+type Drop = { id: number; w: Weapon; lv: number; x: number; z: number; t: number; rig: Rig; beam: THREE.Mesh; hold: number }
 type Num = { x: number; y: number; z: number; vx: number; t: number; life: number; text: string; css: string; size: number }
 type Later = { t: number; f: () => void }
 
@@ -73,6 +77,7 @@ export type Hud = {
   dodge(k: number): void
   wave(n: number, left: number, endless: boolean): void
   combo(n: number): void
+  arm(a: { name: string; text: string; lv: number } | null): void
   banner(title: string, sub: string): void
   boss(k: number | null): void
   choose(list: Upgrade[], taken: Map<string, number>, title: string, done: (u: Upgrade) => void): void
@@ -139,6 +144,11 @@ export class Game {
   private shots: Shot[] = []
   private motes: Mote[] = []
   private nums: Num[] = []
+  private drops: Drop[] = []
+  /** 무기가 안 나온 채 쓰러뜨린 수. 많을수록 잘 나옵니다. */
+  private dry = 0
+  private beam = beamGeo()
+  private beamMat = STARS.map((s) => new THREE.MeshBasicMaterial({ color: new THREE.Color(...s.glow), vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }))
   private later: Later[] = []
   private queue: Foe[] = []
   private spawnT = 0
@@ -249,6 +259,7 @@ export class Game {
     for (const o of p.orbs) this.scene.remove(o)
     p.ring?.end()
     p.orbs = []
+    this.disarm(p)
   }
 
   setHero(h: Hero) {
@@ -265,6 +276,9 @@ export class Game {
 
   private wipe() {
     for (const e of this.foes) this.dispose(e)
+    for (const d of this.drops) this.unDrop(d)
+    this.drops = []
+    this.dry = 5
     for (const s of this.shots) this.scene.remove(s.mesh)
     for (const p of this.players) { for (const o of p.orbs) this.scene.remove(o); p.orbs = []; p.ring = null }
     this.foes = []; this.shots = []; this.motes = []; this.nums = []; this.later = []; this.queue = []; this.out = []
@@ -302,6 +316,7 @@ export class Game {
     this.hp()
     this.hud.boss(null)
     this.hud.combo(0)
+    this.hud.arm(null)
     this.hud.wait(false)
     this.hud.mate(null)
     if (mode === 'guest') return
@@ -468,6 +483,7 @@ export class Game {
     e.hp -= d
     e.barT = 3
     e.idle = 0
+    const arm = o.quiet ? null : me.arm
     const heavy = !!o.heavy || crit, y = o.y ?? Math.min(1.7, e.rig.h * 0.5), big = e.kind === 'boss' || e.kind === 'brute'
     if (o.quiet) {
       this.num(e.p.x, e.rig.h * e.scale, e.p.z, String(d), ELEM[o.elem].css, 15)
@@ -477,7 +493,7 @@ export class Game {
       e.rig.u.uFlashC.value.setRGB(1.15, 1.08, 1)
       e.squash = heavy ? 1 : 0.6
       e.lastHit = heavy ? 0.1 : 0.05
-      const kb = ((o.kb ?? 4) * (heavy ? 1.5 : 1)) / FOES[e.kind].mass
+      const kb = ((o.kb ?? 4) * (heavy ? 1.5 : 1) * (arm?.w.id === 'hammer' ? 1.3 + arm.lv * 0.15 : 1)) / FOES[e.kind].mass
       e.v.x += dx * kb
       e.v.z += dz * kb
       e.lean.x += dx * (big ? 0.12 : 0.5)
@@ -493,6 +509,11 @@ export class Game {
       if (o.elem === 'bolt') e.shock = 3
       // 덩굴: 얼지는 않고 느려지기만 합니다.
       if (o.elem === 'leaf' && e.frozen <= 0) e.chill = Math.max(e.chill, Math.min(0.95, 0.6 * m.elem * (big ? 0.6 : 1)))
+      if (arm?.w.id === 'needle' && e.frozen <= 0) {
+        e.chill += (0.07 + arm.lv * 0.05) * m.elem * (big ? 0.35 : 1)
+        if (e.chill >= 1) this.freeze(e, big ? 0.6 : 1.3)
+      }
+      if (arm?.w.id === 'bell' && me.armCd <= 0 && Math.random() < 0.16 + arm.lv * 0.06) { me.armCd = 0.5; this.ringBolt(e.p.x, e.p.z, 110 + arm.lv * 70) }
       if (o.elem === 'ice' && e.frozen <= 0) {
         e.chill += (heavy ? 0.5 : 0.34) * m.elem * (big ? 0.35 : 1)
         if (e.chill >= 1) this.freeze(e, big ? 0.9 : 1.9)
@@ -500,6 +521,138 @@ export class Game {
     }
     if (e.kind === 'boss') this.boss(Math.max(0, e.hp / e.max))
     if (e.hp <= 0) this.die(e, dx, dz, o.elem, o.proc ?? true)
+  }
+
+  // ── 무기 ────────────────────────────────────
+
+  /** 천둥 방울의 벼락 */
+  private ringBolt(x: number, z: number, dmg: number) {
+    this.after(0.06, () => {
+      this.fx.bolt(x + rand(-1, 1), 10, z + rand(-1, 1), x, 0.2, z, ELEM.bolt.hot, 0.2, 0.22)
+      this.fx.flash(x, 0.6, z, ELEM.bolt.hot, 2.4)
+      this.fx.ground(G.ring, x, z, 2.6, 0.3, ELEM.bolt.mid)
+      this.sfx('zap')
+      for (const e of [...this.foes]) if (Math.hypot(e.p.x - x, e.p.z - z) < 2 + e.r) this.hurt(e, dmg, { elem: 'bolt', quiet: true, proc: false })
+    })
+  }
+
+  /** 쓰러진 적이 무기를 떨어뜨릴지 정합니다. */
+  private loot(kind: Foe, x: number, z: number) {
+    const boss = kind === 'boss', big = kind === 'brute', w = Math.min(this.wave, 14)
+    this.dry++
+    if (this.state !== 'play' || this.drops.length >= 5) return
+    if (!boss && Math.random() > (big ? 0.4 : 0.012 + this.dry * 0.006) * (this.players.length > 1 ? 1.3 : 1)) return
+    this.dry = 0
+    const r = Math.random(), lv = boss ? 4 : Math.min(4, (r < 0.004 * (w - 3) ? 4 : r < 0.022 * (w - 1) ? 3 : r < 0.1 + 0.05 * w ? 2 : 1) + (big ? 1 : 0))
+    // 돌 속이나 섬 밖에 떨어지지 않게 밀어냅니다.
+    for (const o of this.world.obstacles) {
+      const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz) || 0.01, need = o.r + 1
+      if (o.on && d < need) { x = o.x + (dx / d) * need; z = o.z + (dz / d) * need }
+    }
+    const l = Math.max(1, Math.hypot(x, z) / (ARENA - 1.5))
+    this.drop(Math.floor(rand(WEAPONS.length)), lv, x / l, z / l)
+  }
+
+  private drop(i: number, lv: number, x: number, z: number, id = this.nextId++) {
+    const w = WEAPONS[i], s = STARS[lv - 1]
+    if (!w || !s) return
+    this.emit('w', i, lv, x, z, id)
+    const rig = makeRig(`w_${w.id}`), beam = new THREE.Mesh(this.beam, this.beamMat[lv - 1])
+    beam.position.set(x, 0, z)
+    beam.scale.y = 1.5 + lv * 1.9
+    rig.root.scale.setScalar(1.35)
+    this.scene.add(rig.root, beam)
+    this.drops.push({ id, w, lv, x, z, t: 0, rig, beam, hold: 0 })
+    this.quiet(() => {
+      this.sfx('loot')
+      if (lv < 3) return
+      this.fx.ground(G.ring, x, z, 3 + lv, 0.7, [...s.glow])
+      this.fx.light(x, 2, z, [...s.glow], 20, 0.6)
+      this.fx.sparks(x, 0.6, z, 0, 0, 24, [...s.glow], 9, 1)
+      if (lv === 4) { this.sfx('ready'); this.hud.banner(`전설 ${w.name}`, w.text) }
+    })
+  }
+
+  private unDrop(d: Drop) { this.scene.remove(d.rig.root, d.beam); d.rig.mat.dispose() }
+
+  private disarm(p: Player) {
+    if (!p.arm) return
+    this.scene.remove(p.arm.rig.root)
+    p.arm.rig.mat.dispose()
+    p.arm = null
+  }
+
+  /** 무기를 듭니다. 능력치는 방장(또는 혼자일 때)만 계산합니다. */
+  private equip(p: Player, w: Weapon, lv: number) {
+    if (p.arm && this.mode !== 'guest') p.arm.w.stat(p.mods, -p.arm.lv)
+    if (this.mode !== 'guest') w.stat(p.mods, lv)
+    this.disarm(p)
+    const rig = makeRig(`w_${w.id}`), s = STARS[lv - 1], c: RGB = [...s.glow]
+    rig.root.scale.setScalar(0.95 + lv * 0.07)
+    this.scene.add(rig.root)
+    p.arm = { w, lv, rig }
+    p.squash = 0.6
+    if (p === this.local) this.hud.arm({ name: w.name, text: w.text, lv })
+    this.quiet(() => {
+      this.sfx('equip')
+      this.fx.ground(G.ring, p.p.x, p.p.z, 3, 0.5, c)
+      this.fx.sparks(p.p.x, 1, p.p.z, 0, 0, 16, c, 8, 1)
+      this.fx.light(p.p.x, 2, p.p.z, c, 14, 0.35)
+    })
+  }
+
+  /** 줍기: 빈손이거나 별이 더 많으면 바로, 같은 무기면 별 +1(별이 둘 넘게 적으면 빼고), 별이 같으면 위에 잠깐 서 있을 때만 바꿉니다. 나머지는 필살기를 채웁니다. */
+  private touch(d: Drop, p: Player, dt: number): boolean {
+    const a = p.arm, same = a?.w === d.w
+    let lv = 0
+    if (!a || d.lv > a.lv) lv = d.lv
+    else if (same && a.lv < 4 && d.lv >= a.lv - 1) lv = a.lv + 1
+    else if (!same && d.lv === a.lv && (d.hold += dt) < 0.8) return false
+    else if (!same && d.lv === a.lv) lv = d.lv
+    if (lv) {
+      this.equip(p, d.w, lv)
+      this.num(p.p.x, 3, p.p.z, `${d.w.name} ${'★'.repeat(lv)}`, STARS[lv - 1].css, 27)
+    } else {
+      this.as(p, () => this.charge(0.08 + d.lv * 0.05))
+      this.sfx('pick')
+      this.num(p.p.x, 3, p.p.z, '필살기 충전', '#ffd84a', 22)
+    }
+    this.emit('wx', d.id, lv ? this.players.indexOf(p) : -1, lv)
+    return true
+  }
+
+  private updateDrops(dt: number) {
+    const t = this.fx.time
+    this.drops = this.drops.filter((d) => {
+      d.t += dt
+      const up = clamp(d.t / 0.5, 0, 1), left = 25 - d.t
+      d.rig.root.position.set(d.x, 1.05 + Math.sin(up * Math.PI) * 1.9 + Math.sin(t * 2.6 + d.id) * 0.1, d.z)
+      d.rig.root.rotation.set(0.25, t * 1.9 + d.id, 0.35)
+      d.rig.u.uGlow.value = 1.15 + Math.sin(t * 5) * 0.3
+      d.rig.root.visible = d.beam.visible = left > 5 || Math.sin(t * 16) > -0.3
+      if (d.lv > 1 && Math.random() < dt * d.lv * 3) this.raw.p(d.x + rand(-0.5, 0.5), rand(0.2, 1), d.z + rand(-0.5, 0.5), 0, rand(1, 2.5), 0, [...STARS[d.lv - 1].glow], { life: 0.9, size: 0.2 })
+      if (this.mode === 'guest') return true
+      let gone = false
+      if (this.state === 'play' && d.t > 0.5) {
+        const p = this.players.find((q) => q.hp > 0 && !q.leap && Math.hypot(q.p.x - d.x, q.p.z - d.z) < 1.35)
+        if (p) gone = this.touch(d, p, dt)
+        else d.hold = 0
+      }
+      if (!gone && left <= 0) { gone = true; this.emit('wx', d.id, -1, 0) }
+      if (gone) this.unDrop(d)
+      return !gone
+    })
+  }
+
+  /** 든 무기가 어깨 옆에 떠서 공격할 때 함께 휘둘러집니다. */
+  private poseArm(p: Player) {
+    if (!p.arm) return
+    const r = p.arm.rig, t = this.fx.time, f = p.face, sw = Math.sin(p.swing * Math.PI), sx = Math.sin(f), sz = Math.cos(f), side = -1.05 + sw * 0.35, ahead = -0.25 + sw * 1.1
+    r.root.visible = p.hp > 0 && p.rig.root.visible
+    r.root.position.set(p.p.x + sz * side + sx * ahead, p.p.y + 1.75 + Math.sin(t * 2.8) * 0.1, p.p.z - sx * side + sz * ahead)
+    r.root.rotation.order = 'YXZ'
+    r.root.rotation.set(0.15 + sw * 1.7, f, 0.3 - sw * 0.3)
+    r.u.uGlow.value = 1 + p.arm.lv * 0.12 + sw * 1.2
   }
 
   private freeze(e: Enemy, t: number) {
@@ -535,6 +688,7 @@ export class Game {
     this.shake(big ? 0.55 : 0.12, dx, dz)
     for (let i = boss ? 24 : big ? 8 : Math.random() < 0.75 ? 2 : 1; i--;) this.mote(x, z, false)
     if (Math.random() < (big ? 1 : 0.055)) this.mote(x, z, true)
+    this.loot(e.kind, x, z)
     const me = this.me
     if (this.mods.leech) this.heal(me.max * 0.012 * this.mods.leech)
     if (ice) this.after(0.03, () => this.blast(x, z, 2.5, 190, 'ice', false))
@@ -1216,6 +1370,7 @@ export class Game {
     this.foes = this.foes.filter((e) => !e.dead)
     this.updateShots(dt)
     this.quiet(() => this.updateMotes(dt))
+    this.updateDrops(dt)
     for (const p of this.players) this.as(p, () => this.updateOrbs(dt))
     if (this.comboT > 0 && (this.comboT -= dt) <= 0) { this.combo = 0; this.hud.combo(0) }
     this.mates()
@@ -1370,6 +1525,8 @@ export class Game {
   private animateMe(dt: number) {
     const me = this.me, r = me.rig, sp = Math.hypot(me.v.x, me.v.z)
     me.ring?.set(me.p.x, me.p.z)
+    me.armCd -= dt
+    this.poseArm(me)
     r.root.rotation.order = 'YXZ'
     r.root.rotation.x = 0
     if (me.hp <= 0) {
@@ -1767,6 +1924,15 @@ export class Game {
         case 'n': this.num(a[1], a[2], a[3], String(v[4]), String(v[5]), a[6]); break
         case 'm': this.mote(a[1], a[2], !!v[3]); break
         case 's': this.shot(a[1], a[2], a[3], a[4], v[5] as ShotOpt, a[6]); break
+        case 'w': this.drop(a[1], a[2], a[3], a[4], a[5]); break
+        case 'wx': {
+          const d = this.drops.find((q) => q.id === a[1]), p = this.players[a[2]]
+          if (!d) break
+          if (p && STARS[a[3] - 1]) this.equip(p, d.w, a[3])
+          this.unDrop(d)
+          this.drops = this.drops.filter((q) => q !== d)
+          break
+        }
         case 'x': { const s = this.shots.find((q) => q.id === a[1]); if (s) s.life = 0; break }
         case 'ob': { const o = this.world.obstacles[a[1]]; if (o) o.on = o.mesh.visible = false; break }
         case 'regrow': this.world.regrow(); break
@@ -1823,6 +1989,7 @@ export class Game {
     }
     this.updateShots(dt)
     this.updateMotes(dt)
+    this.updateDrops(dt)
     this.hp()
     this.gauges()
     this.hud.wave(this.wave, this.leftN, this.endless)
@@ -1866,6 +2033,25 @@ export class Game {
     }
     g.textAlign = 'center'
     g.lineJoin = 'round'
+    // 떨어진 무기 이름표
+    for (const d of this.drops) {
+      if (d.t < 0.4) continue
+      const [x, y] = at(d.x, 2.35, d.z), a = this.local.arm, near = Math.hypot(this.local.p.x - d.x, this.local.p.z - d.z) < 4.5
+      g.font = `${16 * k}px "Black Han Sans", sans-serif`
+      g.lineWidth = 4
+      g.strokeStyle = 'rgba(28,12,30,.92)'
+      g.fillStyle = STARS[d.lv - 1].css
+      const name = `${d.w.name} ${'★'.repeat(d.lv)}`
+      g.strokeText(name, x, y)
+      g.fillText(name, x, y)
+      if (!near || this.mode === 'duo') continue
+      const tip = !a ? '줍기' : d.lv > a.lv ? '더 좋은 무기' : a.w === d.w ? (a.lv < 4 && d.lv >= a.lv - 1 ? '합치면 별 +1' : '필살기 충전') : d.lv === a.lv ? '서 있으면 바꿔요' : '필살기 충전'
+      g.font = `${13 * k}px "Black Han Sans", sans-serif`
+      g.strokeText(tip, x, y + 16 * k)
+      g.fillStyle = '#fff'
+      g.fillText(tip, x, y + 16 * k)
+      if (d.hold > 0) { g.fillStyle = 'rgba(20,10,26,.78)'; g.fillRect(x - 32, y + 21 * k, 64, 8); g.fillStyle = '#ffd84a'; g.fillRect(x - 30, y + 21 * k + 2, 60 * Math.min(1, d.hold / 0.8), 4) }
+    }
     for (const n of this.nums) {
       const t = n.t / n.life, [x, y] = at(n.x + n.vx * n.t, n.y, n.z), pop = t < 0.14 ? lerp(1.9, 1, t / 0.14) : 1, s = n.size * k * pop
       g.globalAlpha = t > 0.65 ? 1 - (t - 0.65) / 0.35 : 1

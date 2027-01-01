@@ -53,6 +53,24 @@ export const UPGRADES: Upgrade[] = [
   { id: 'orb', name: '수호 구슬', text: '주위를 도는 구슬이 적을 때려요', tint: '#6ff0d8', max: 3, rare: true, apply: (m) => { m.orbs += 1 } },
 ]
 
+/** 적이 떨어뜨리는 무기. 별(1~4)이 많을수록 셉니다. stat은 더하고 빼는 값만 써서, 바꿀 때 그대로 되돌립니다. */
+export type WeaponId = 'hammer' | 'needle' | 'bell' | 'fan' | 'ladle' | 'sling'
+export type Weapon = { id: WeaponId; name: string; text: string; stat: (m: Mods, k: number) => void }
+export const WEAPONS: Weapon[] = [
+  { id: 'hammer', name: '쿵쿵 망치', text: '더 세게 때리고 멀리 밀어내요', stat: (m, k) => { m.dmg += 0.14 * k } },
+  { id: 'needle', name: '서리 바늘', text: '맞은 적이 점점 얼어붙어요', stat: (m, k) => { m.dmg += 0.05 * k } },
+  { id: 'bell', name: '천둥 방울', text: '때릴 때 가끔 벼락이 떨어져요', stat: (m, k) => { m.dmg += 0.04 * k } },
+  { id: 'fan', name: '바람 부채', text: '공격과 발걸음이 빨라져요', stat: (m, k) => { m.rate += 0.1 * k; m.speed += 0.025 * k } },
+  { id: 'ladle', name: '회복 국자', text: '적을 쓰러뜨리면 체력이 차요', stat: (m, k) => { m.dmg += 0.05 * k; m.leech += 0.6 * k } },
+  { id: 'sling', name: '별 새총', text: '치명타가 자주 터져요', stat: (m, k) => { m.crit += 0.06 * k; m.critMul += 0.1 * k } },
+]
+export const STARS = [
+  { name: '보통', css: '#f3ead8', glow: [0.5, 0.48, 0.42] },
+  { name: '희귀', css: '#6fc3ff', glow: [0.15, 0.75, 1.9] },
+  { name: '영웅', css: '#cf8bff', glow: [1.1, 0.3, 2.1] },
+  { name: '전설', css: '#ffb02e', glow: [2.6, 1.1, 0.15] },
+] as const
+
 export type Foe = 'pebble' | 'spitter' | 'roller' | 'bomber' | 'brute' | 'boss'
 export const FOES: Record<Foe, { hp: number; speed: number; r: number; dmg: number; mass: number; score: number }> = {
   pebble: { hp: 520, speed: 4.1, r: 0.58, dmg: 190, mass: 1, score: 10 },
@@ -66,8 +84,8 @@ export const FOES: Record<Foe, { hp: number; speed: number; r: number; dmg: numb
 export const LAST_WAVE = 10
 export const LEVELS = [
   { name: '쉬움', hp: 0.75, dmg: 0.6, speed: 0.9 },
-  { name: '보통', hp: 1.25, dmg: 1.35, speed: 1.08 },
-  { name: '어려움', hp: 1.8, dmg: 2.3, speed: 1.25 },
+  { name: '보통', hp: 1.35, dmg: 1.42, speed: 1.08 },
+  { name: '어려움', hp: 2.05, dmg: 2.5, speed: 1.25 },
 ]
 
 /** 웨이브에 나올 적을 순서대로 돌려줍니다. */
