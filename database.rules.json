@@ -12,6 +12,14 @@
           ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && !data.exists() && data.parent().child('offer').exists()",
           ".validate": "newData.isString() && newData.val().length <= 12000"
         },
+        "h": {
+          ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && data.parent().child('answer').exists()",
+          ".validate": "newData.isString() && newData.val().length <= 90000"
+        },
+        "g": {
+          ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && data.parent().child('answer').exists()",
+          ".validate": "newData.isString() && newData.val().length <= 90000"
+        },
         "$other": { ".validate": false }
       }
     },

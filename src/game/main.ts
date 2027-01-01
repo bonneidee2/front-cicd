@@ -271,12 +271,12 @@ function boot() {
     const t = ++ticket
     $('netMsg').textContent = '방을 만드는 중…'
     try {
-      const room = await hostRoom()
+      const room = await hostRoom((x) => { if (t === ticket) $('hostHero').textContent = x })
       if (t !== ticket) { room.cancel(); return }
       cancelRoom = room.cancel
       panel('duoHost')
       $('code').textContent = room.code
-      $('hostHero').textContent = '친구를 기다리는 중…'
+      $('hostHero').textContent = '링크를 보낸 뒤 이 화면으로 돌아와 기다려 주세요.'
       $<HTMLButtonElement>('startHost').disabled = true
       const l = await room.ready
       if (t !== ticket) { l.close(); return }
@@ -303,7 +303,7 @@ function boot() {
     if (!c) { $('netMsg').textContent = '코드 6자리를 넣어 주세요.'; return }
     $('netMsg').textContent = '친구 방에 들어가는 중…'
     try {
-      const l = await joinRoom(c)
+      const l = await joinRoom(c, (x) => { if (t === ticket) $('netMsg').textContent = x }, () => t !== ticket)
       if (t !== ticket) { l.close(); return }
       snd.unlock()
       panel('duoGuest')
