@@ -38,6 +38,14 @@ function useToday() {
   return new Date(`${key}T00:00:00`)
 }
 
+/** 탭 그림: 체크 칸, 연필, 달력, 이어진 기기 두 대 */
+const TAB_ICONS: Record<Tab, string> = {
+  today: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM8 12l3 3 5-6',
+  plan: 'M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19zM14 7l3 3',
+  week: 'M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 10h16M8 3v4M16 3v4',
+  family: 'M5 4h9a2 2 0 0 1 2 2v2M10 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M15 11h4a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM7 17h2',
+}
+
 export default function Planner() {
   const sync = useBoard()
   const plan = toPlan(sync.board)
@@ -74,6 +82,7 @@ export default function Planner() {
       <nav aria-label="화면">
         {tabs.map(([id, label]) => (
           <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={TAB_ICONS[id]} /></svg>
             {label}
           </button>
         ))}
