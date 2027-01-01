@@ -1,14 +1,18 @@
 import * as THREE from 'three'
-import type { Sound } from './audio'
+import type { Sfx, Sound } from './audio'
 import { baseMods, FOES, HEROES, LAST_WAVE, LEVELS, UPGRADES, waveFoes, type Foe, type Hero, type Mods, type Upgrade } from './data'
 import { ELEM, FIRE, FX, G, GLOW, SMOKE, SPARK, type Elem, type GroundHandle } from './fx'
 import type { Input } from './input'
+import type { Link } from './net'
 import { makeRig, shardsOf, type Rig } from './models'
 import type { Post } from './post'
 import { angDiff, clamp, damp, lerp, rand, type RGB } from './util'
-import { ARENA, type Obstacle, type World } from './world'
+import { ARENA, type Obstacle, type Spot, type World } from './world'
 
 type V = { x: number; z: number }
+
+/** 한 영웅이 이번 프레임에 하려는 일. 이 기기, 2P 키보드, 친구 기기가 모두 이 모양으로 들어옵니다. */
+export type Intent = { mx: number; my: number; want: number | null; fire: boolean }
 
 class Player {
   rig: Rig
@@ -33,6 +37,16 @@ class Player {
   swing = 0
   squash = 0
   walk = 0
+  mods: Mods = baseMods()
+  taken = new Map<string, number>()
+  ctl: Intent = { mx: 0, my: 0, want: null, fire: false }
+  orbs: THREE.Mesh[] = []
+  orbCd = new Map<number, number>()
+  ring: GroundHandle | null = null
+  /** 쓰러졌을 때 친구가 일으킨 정도 0~1 */
+  rev = 0
+  /** 손님 기기: 방장이 알려 준 위치 */
+  net = { x: 0, y: 0, z: 0, vx: 0, vz: 0, leap: -1 }
   constructor(h: Hero) { this.hero = h; this.rig = makeRig(h.id); this.hp = this.max = h.hp }
 }
 
@@ -43,9 +57,12 @@ type Enemy = {
   rise: number; stun: number; act: Act | null; cd: number; walk: number
   burn: number; burnDps: number; burnTick: number; chill: number; frozen: number; shock: number
   flash: number; squash: number; lean: V; dead: boolean; dmg: number; pat: number; rage: boolean; barT: number; lastHit: number; idle: number
+  /** 손님 기기: 방장이 알려 준 위치 */
+  tx: number; tz: number
 }
 
-type Shot = { x: number; y: number; z: number; vx: number; vz: number; r: number; life: number; dmg: number; elem: Elem; foe: boolean; pierce: number; hit: Set<number>; heavy: boolean; mesh: THREE.Mesh; puff: number }
+type Shot = { x: number; y: number; z: number; vx: number; vz: number; r: number; life: number; dmg: number; elem: Elem; foe: boolean; pierce: number; hit: Set<number>; heavy: boolean; mesh: THREE.Mesh; puff: number; id: number; owner: Player | null }
+type ShotOpt = { r: number; life: number; dmg: number; elem: Elem; foe?: boolean; pierce?: number; heavy?: boolean; size?: number; y?: number }
 type Mote = { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; heal: boolean }
 type Num = { x: number; y: number; z: number; vx: number; t: number; life: number; text: string; css: string; size: number }
 type Later = { t: number; f: () => void }
@@ -58,28 +75,61 @@ export type Hud = {
   combo(n: number): void
   banner(title: string, sub: string): void
   boss(k: number | null): void
-  choose(list: Upgrade[], done: (u: Upgrade) => void): void
+  choose(list: Upgrade[], taken: Map<string, number>, title: string, done: (u: Upgrade) => void): void
+  /** 친구가 고르기를 기다리는 중 */
+  wait(on: boolean): void
+  mate(m: { name: string; hp: number; ult: number } | null): void
   over(win: boolean, s: { wave: number; score: number; kills: number; time: number; combo: number }): void
 }
+
+/** 친구 기기에도 그대로 재생할 이펙트 */
+const TAPED = new Set(['sparks', 'fire', 'smoke', 'flash', 'ground', 'light', 'ripple', 'debris', 'spike', 'bolt', 'impact', 'explode'])
+const KINDS = Object.keys(FOES) as Foe[]
+const ACTS = ['', 'bite', 'spit', 'aim', 'dash', 'fuse', 'slam', 'bslam', 'rain', 'fan', 'baim', 'bdash']
+const STATES = ['menu', 'play', 'pick', 'over'] as const
+
+export type Mode = 'solo' | 'duo' | 'host' | 'guest'
 
 export class Game {
   state: 'menu' | 'play' | 'pick' | 'over' = 'menu'
   paused = false
+  mode: Mode = 'solo'
+  players: Player[] = []
+  /** 이 기기의 주인공 (카메라와 화면 표시) */
+  local: Player
+  /** 지금 처리 중인 영웅. 영웅 기술 코드는 모두 이 값을 봅니다. */
   me: Player
+  /** 한 기기에서 둘이 할 때 2P 조작 */
+  second: (() => { mx: number; my: number; fire: boolean; aim: { x: number; y: number } | null; dodge: boolean; ult: boolean }) | null = null
   foes: Enemy[] = []
   wave = 0
   score = 0
   kills = 0
   time = 0
   bestCombo = 0
-  mods: Mods = baseMods()
-  taken = new Map<string, number>()
   level = 1
   endless = false
 
   private scene: THREE.Scene
   private cam: THREE.PerspectiveCamera
   private fx: FX
+  private raw: FX
+  private link: Link | null = null
+  private out: unknown[] = []
+  /** 켜져 있으면 친구에게 보내지 않습니다 (양쪽이 각자 그리는 것) */
+  private mute = false
+  /** 낱개 입자까지 보낼 때 */
+  private fine = false
+  private castT = 0
+  private seq = 0
+  private seen = -1
+  private press = { d: 0, u: 0 }
+  private got = { d: 0, u: 0 }
+  private held = new Map<number, GroundHandle>()
+  private remotePick: ((id: string) => void) | null = null
+  private remoteIn: Intent = { mx: 0, my: 0, want: null, fire: false }
+  private bossK: number | null = null
+  private leftN = 0
   private world: World
   private post: Post
   private snd: Sound
@@ -101,19 +151,17 @@ export class Game {
   private trauma = 0
   private kick = new THREE.Vector3()
   private zoom = 0
+  private spread = 1
   private focus = new THREE.Vector3()
   private menuT = 0
-  private aimRing: GroundHandle | null = null
   private orbA = 0
-  private orbCd = new Map<number, number>()
-  private orbs: THREE.Mesh[] = []
   private moteMesh: THREE.InstancedMesh
   private icicle = new THREE.OctahedronGeometry(1, 0).scale(0.15, 0.15, 1)
   private blob = new THREE.SphereGeometry(1, 12, 9)
   private shotMat: Record<Elem, THREE.MeshBasicMaterial>
 
   constructor(o: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; fx: FX; world: World; post: Post; snd: Sound; input: Input; hud: Hud; overlay: HTMLCanvasElement }) {
-    this.scene = o.scene; this.cam = o.cam; this.fx = o.fx; this.world = o.world; this.post = o.post; this.snd = o.snd; this.input = o.input; this.hud = o.hud
+    this.scene = o.scene; this.cam = o.cam; this.fx = this.raw = o.fx; this.world = o.world; this.post = o.post; this.snd = o.snd; this.input = o.input; this.hud = o.hud
     this.g2 = o.overlay.getContext('2d')!
     const mk = (e: Elem) => new THREE.MeshBasicMaterial({ color: new THREE.Color(...ELEM[e].hot) })
     this.shotMat = { fire: mk('fire'), ice: mk('ice'), bolt: mk('bolt'), rock: mk('rock'), void: mk('void') }
@@ -122,11 +170,64 @@ export class Game {
     this.moteMesh.setColorAt(0, new THREE.Color())
     this.moteMesh.count = 0
     this.scene.add(this.moteMesh)
-    this.me = new Player(HEROES[0])
+    this.me = this.local = new Player(HEROES[0])
+    this.players = [this.me]
     this.scene.add(this.me.rig.root)
-    this.input.onDodge = () => this.dodge()
-    this.input.onUlt = () => this.ult()
+    this.input.onDodge = () => { this.press.d++; this.as(this.local, () => this.dodge()) }
+    this.input.onUlt = () => { this.press.u++; if (this.mode !== 'guest') this.as(this.local, () => this.ult()) }
   }
+
+  get mods() { return this.me.mods }
+  get taken() { return this.me.taken }
+
+  private as(p: Player, f: () => void) {
+    const o = this.me
+    this.me = p
+    try { f() } finally { this.me = o }
+  }
+  private quiet(f: () => void) {
+    const o = this.mute
+    this.mute = true
+    try { f() } finally { this.mute = o }
+  }
+  private alive() { return this.players.filter((p) => p.hp > 0) }
+  /** 가장 가까운, 서 있는 영웅 */
+  private near(x: number, z: number): Player {
+    let best = this.local, bd = Infinity
+    for (const p of this.players) { const d = Math.hypot(p.p.x - x, p.p.z - z); if (p.hp > 0 && d < bd) { bd = d; best = p } }
+    return best
+  }
+
+  // ── 친구에게 보내는 것들 ───────────────────────
+
+  private emit(...m: unknown[]) { if (this.mode === 'host' && !this.mute) this.out.push(m) }
+  private sfx(k: Sfx) { this.snd.play(k); this.emit('a', k) }
+  private mood(n: number) { this.snd.mood = n; this.emit('mood', n) }
+  private punch(k: number) { this.post.punch = Math.max(this.post.punch, k); this.emit('punch', k) }
+  private banner(a: string, b: string) { this.hud.banner(a, b); this.emit('ban', a, b) }
+  private hp() { if (this.me === this.local) this.hud.hp(this.me.hp, this.me.max) }
+  private boss(k: number | null) { this.bossK = k; this.hud.boss(k) }
+
+  /** 이펙트 호출을 그대로 실행하면서 친구에게 보낼 목록에도 적습니다. */
+  private taped(): FX {
+    let id = 0
+    return new Proxy(this.raw, {
+      get: (t, k) => {
+        const v: unknown = Reflect.get(t, k)
+        if (typeof v !== 'function') return v
+        return (...a: unknown[]) => {
+          const res: unknown = Reflect.apply(v, t, a)
+          if (!TAPED.has(String(k)) && !(k === 'p' && this.fine)) return res
+          if (k !== 'ground' || !(a[6] as { hold?: boolean } | undefined)?.hold) { this.emit('f', k, a); return res }
+          const n = ++id, h = res as GroundHandle
+          this.emit('f', k, a, n)
+          return { set: (x: number, z: number) => { h.set(x, z); this.emit('gs', n, x, z) }, end: () => { h.end(); this.emit('ge', n) } } satisfies GroundHandle
+        }
+      },
+    })
+  }
+
+  connect(l: Link | null) { this.link = l }
 
   /** 첫 전투에서 끊기지 않도록 모델을 미리 만들어 둡니다. */
   warm() {
@@ -136,10 +237,21 @@ export class Game {
     all.forEach((r) => this.scene.remove(r))
   }
 
+  private party(hs: Hero[], mine = 0) {
+    for (const p of this.players) this.leave(p)
+    this.players = hs.map((h) => new Player(h))
+    for (const p of this.players) this.scene.add(p.rig.root)
+    this.me = this.local = this.players[mine]
+  }
+  private leave(p: Player) {
+    this.scene.remove(p.rig.root)
+    for (const o of p.orbs) this.scene.remove(o)
+    p.ring?.end()
+    p.orbs = []
+  }
+
   setHero(h: Hero) {
-    this.scene.remove(this.me.rig.root)
-    this.me = new Player(h)
-    this.scene.add(this.me.rig.root)
+    this.party([h])
     this.me.p.set(0, 0, 0)
     this.me.squash = 1
     this.menuT = 0
@@ -153,40 +265,79 @@ export class Game {
   private wipe() {
     for (const e of this.foes) this.dispose(e)
     for (const s of this.shots) this.scene.remove(s.mesh)
-    for (const o of this.orbs) this.scene.remove(o)
-    this.foes = []; this.shots = []; this.motes = []; this.nums = []; this.later = []; this.queue = []; this.orbs = []
+    for (const p of this.players) { for (const o of p.orbs) this.scene.remove(o); p.orbs = []; p.ring = null }
+    this.foes = []; this.shots = []; this.motes = []; this.nums = []; this.later = []; this.queue = []; this.out = []
+    this.held.clear()
     this.fx.clear()
-    this.aimRing = null
+    this.bossK = null
   }
 
-  start(h: Hero, level: number) {
+  start(h: Hero | Hero[], level: number, mode: Mode = 'solo', layout?: Spot[]) {
+    const hs = Array.isArray(h) ? h : [h]
     this.wipe()
-    this.world.reset()
-    this.setHero(h)
-    this.me.p.set(0, 0, 2)
+    this.mode = mode
+    this.fx = mode === 'host' ? this.taped() : this.raw
+    this.world.reset(layout)
+    this.party(hs, mode === 'guest' ? 1 : 0)
+    this.players.forEach((p, i) => {
+      const c = ELEM[p.hero.elem].mid
+      p.p.set(hs.length > 1 ? i * 3 - 1.5 : 0, 0, 2)
+      p.net.x = p.p.x
+      p.net.z = p.p.z
+      p.ring = this.raw.ground(G.foot, p.p.x, p.p.z, 1.05, 1, [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5], { hold: true })
+    })
     this.level = level
-    this.mods = baseMods()
-    this.taken.clear()
-    this.wave = this.score = this.kills = this.time = this.combo = this.bestCombo = 0
-    this.endless = false
+    this.wave = this.score = this.kills = this.time = this.combo = this.bestCombo = this.leftN = 0
+    this.press = { d: 0, u: 0 }
+    this.got = { d: 0, u: 0 }
+    this.remoteIn = { mx: 0, my: 0, want: null, fire: false }
+    this.remotePick = null
+    this.seen = -1
+    this.seq = 0
+    this.endless = this.paused = false
     this.post.grey = 0
     this.slowmo = this.stop = this.trauma = 0
     this.state = 'play'
-    this.aimRing = this.fx.ground(G.foot, 0, 0, 1.05, 1, [ELEM[h.elem].mid[0] * 0.5, ELEM[h.elem].mid[1] * 0.5, ELEM[h.elem].mid[2] * 0.5], { hold: true })
-    this.hud.hp(this.me.hp, this.me.max)
+    this.hp()
     this.hud.boss(null)
     this.hud.combo(0)
+    this.hud.wait(false)
+    this.hud.mate(null)
+    if (mode === 'guest') return
+    if (mode === 'host') this.link?.send(['start', hs.map((x) => x.id), level, this.world.layout()])
     this.nextWave()
+  }
+
+  /** 친구가 나가면 남은 사람이 이어서 합니다. */
+  dropMate() {
+    this.link = null
+    if (this.mode !== 'host') return
+    const gone = this.players.filter((p) => p !== this.local)
+    for (const p of gone) this.leave(p)
+    this.players = [this.local]
+    this.me = this.local
+    this.mode = 'solo'
+    this.fx = this.raw
+    this.hud.mate(null)
+    this.hud.banner('친구가 나갔어요', '혼자서 계속할 수 있어요')
+    for (const s of this.shots) if (s.owner && gone.includes(s.owner)) s.owner = this.local
+    const pick = this.remotePick
+    this.remotePick = null
+    if (this.state === 'play' && this.local.hp <= 0) this.local.hp = this.local.max * 0.5
+    this.hp()
+    pick?.('')
   }
 
   menu() {
     this.wipe()
     this.world.reset()
     this.state = 'menu'
+    this.mode = 'solo'
+    this.fx = this.raw
     this.post.grey = 0
     this.snd.mood = 0
     this.hud.boss(null)
-    this.setHero(this.me.hero)
+    this.setHero(this.local.hero)
   }
 
   goEndless() {
@@ -199,61 +350,107 @@ export class Game {
     this.wave++
     this.state = 'play'
     this.queue = waveFoes(this.wave)
+    // 둘이면 적도 조금 더 옵니다.
+    if (this.players.length > 1) this.queue.push(...this.queue.filter((f, i) => f !== 'boss' && i % 3 === 0))
     this.spawnT = 1.5
     this.clearT = -1
     this.world.regrow()
-    this.world.pulse()
+    this.emit('regrow')
+    this.pulse(1)
+    for (const p of this.players) if (p.hp <= 0) this.revive(p)
     const boss = this.queue.includes('boss')
-    this.snd.mood = boss ? 2 : 1
-    this.snd.play('wave')
-    this.hud.banner(boss ? '거암왕 등장' : `웨이브 ${this.wave}`, boss ? '바닥의 빨간 표시를 피하세요' : this.wave === 1 ? '몰려오는 돌멩이들을 물리치세요' : this.wave === 5 ? '커다란 녀석이 둘이나 와요' : '')
+    this.mood(boss ? 2 : 1)
+    this.sfx('wave')
+    this.banner(boss ? '거암왕 등장' : `웨이브 ${this.wave}`, boss ? '바닥의 빨간 표시를 피하세요' : this.wave === 1 ? '몰려오는 돌멩이들을 물리치세요' : this.wave === 5 ? '커다란 녀석이 둘이나 와요' : '')
   }
 
-  private offer() {
-    const pool = UPGRADES.filter((u) => (this.taken.get(u.id) ?? 0) < u.max)
-    const out: Upgrade[] = []
+  private pulse(k: number) { this.world.pulse(k); this.emit('pulse', k) }
+
+  private revive(p: Player) {
+    p.hp = Math.round(p.max * 0.5)
+    p.rev = 0
+    p.safe = 1.5
+    p.ult = Math.max(p.ult, 0.3)
+    const c = ELEM[p.hero.elem]
+    this.fx.ground(G.ring, p.p.x, p.p.z, 4, 0.6, c.hot)
+    this.fx.sparks(p.p.x, 0.5, p.p.z, 0, 0, 26, c.hot, 9, 1)
+    this.fx.light(p.p.x, 2, p.p.z, c.hot, 24, 0.5)
+    this.sfx('ready')
+    this.as(p, () => this.hp())
+  }
+
+  private roll(p: Player): Upgrade[] {
+    const pool = UPGRADES.filter((u) => (p.taken.get(u.id) ?? 0) < u.max), out: Upgrade[] = []
     while (out.length < 3 && pool.length) {
       const i = Math.floor(rand(pool.length)), u = pool[i]
       if (u.rare && Math.random() < 0.35) continue
       out.push(u)
       pool.splice(i, 1)
     }
-    if (!out.length) { this.nextWave(); return }
+    return out
+  }
+
+  private grow(p: Player, u: Upgrade) {
+    const before = p.mods.hp, from = Math.max(0, p.hp)
+    u.apply(p.mods)
+    p.taken.set(u.id, (p.taken.get(u.id) ?? 0) + 1)
+    p.max = Math.round(p.hero.hp * p.mods.hp)
+    p.hp = p.mods.hp > before ? p.max : Math.min(p.max, from + p.max * 0.25)
+    p.rev = 0
+    this.as(p, () => this.hp())
+    this.fitOrbs(p, p.mods.orbs * 2)
+    const c = ELEM[p.hero.elem]
+    this.fx.ground(G.ring, p.p.x, p.p.z, 4, 0.7, c.hot)
+    this.fx.sparks(p.p.x, 0.4, p.p.z, 0, 0, 30, c.hot, 9, 1)
+  }
+
+  private fitOrbs(p: Player, n: number) {
+    while (p.orbs.length < n) {
+      const m = new THREE.Mesh(this.blob, this.shotMat.ice)
+      m.scale.setScalar(0.22)
+      this.scene.add(m)
+      p.orbs.push(m)
+    }
+  }
+
+  /** 영웅마다 룬을 하나씩 고릅니다. 한 기기면 차례로, 각자 기기면 동시에. */
+  private offer() {
     this.state = 'pick'
     this.input.release()
-    this.hud.choose(out, (u) => {
-      const before = this.mods.hp
-      u.apply(this.mods)
-      this.taken.set(u.id, (this.taken.get(u.id) ?? 0) + 1)
-      const me = this.me
-      me.max = Math.round(me.hero.hp * this.mods.hp)
-      me.hp = this.mods.hp > before ? me.max : Math.min(me.max, me.hp + me.max * 0.25)
-      this.hud.hp(me.hp, me.max)
-      while (this.orbs.length < this.mods.orbs * 2) {
-        const m = new THREE.Mesh(this.blob, this.shotMat.ice)
-        m.scale.setScalar(0.22)
-        this.scene.add(m)
-        this.orbs.push(m)
-      }
-      const c = ELEM[me.hero.elem]
-      this.fx.ground(G.ring, me.p.x, me.p.z, 4, 0.7, c.hot)
-      this.fx.sparks(me.p.x, 0.4, me.p.z, 0, 0, 30, c.hot, 9, 1)
-      this.nextWave()
-    })
+    const remote = this.mode === 'host' ? this.players.find((p) => p !== this.local) : undefined
+    const mine = this.players.filter((p) => p !== remote)
+    let localDone = false, remoteDone = !remote
+    const go = () => { if (localDone && remoteDone) { this.hud.wait(false); this.emit('go'); this.nextWave() } else if (localDone) this.hud.wait(true) }
+    if (remote) {
+      const list = this.roll(remote)
+      if (list.length) {
+        this.emit('pick', list.map((u) => u.id), [...remote.taken])
+        this.remotePick = (id) => { this.remotePick = null; const u = list.find((x) => x.id === id); if (u) this.grow(remote, u); remoteDone = true; go() }
+      } else remoteDone = true
+    }
+    const ask = (i: number) => {
+      if (i >= mine.length) { localDone = true; go(); return }
+      const p = mine[i], list = this.roll(p)
+      if (!list.length) { ask(i + 1); return }
+      this.hud.choose(list, p.taken, mine.length > 1 ? `${i + 1}P ${p.hero.name}, 룬을 고르세요` : '룬을 하나 고르세요', (u) => { this.grow(p, u); ask(i + 1) })
+    }
+    ask(0)
   }
 
   // ── 타격감 도구 ──────────────────────────────
 
   private shake(k: number, dx = 0, dz = 0) {
+    if (k > 0.02) this.emit('sh', k, dx, dz)
     this.trauma = Math.min(1, this.trauma + k)
     this.kick.x += dx * k * 1.5
     this.kick.z += dz * k * 1.5
   }
   private freezeFrame(t: number) { this.stop = Math.max(this.stop, t) }
-  private after(t: number, f: () => void) { this.later.push({ t, f }) }
+  private after(t: number, f: () => void) { const p = this.me; this.later.push({ t, f: () => this.as(p, f) }) }
 
   private num(x: number, y: number, z: number, text: string, css: string, size: number) {
     if (this.nums.length > 70) this.nums.shift()
+    this.emit('n', x, y, z, text, css, size)
     this.nums.push({ x: x + rand(-0.35, 0.35), y, z, vx: rand(-1, 1), t: 0, life: size > 30 ? 0.95 : 0.65, text, css, size })
   }
 
@@ -288,8 +485,8 @@ export class Game {
       this.fx.impact(hx, y, hz, dx, dz, o.elem, heavy)
       if (Math.random() < 0.6 || heavy) this.fx.debris(hx, y, hz, heavy ? 5 : 2, shardsOf(e.kind), dx, dz, heavy ? 7 : 4, big ? 0.22 : 0.14)
       this.num(e.p.x, e.rig.h * e.scale + 0.2, e.p.z, crit ? `${d}!` : String(d), crit ? '#ffe14d' : '#ffffff', crit ? 36 : heavy ? 29 : 21)
-      this.snd.play(heavy ? 'heavy' : 'hit')
-      if (heavy) { this.freezeFrame(crit ? 0.055 : 0.04); this.shake(0.16, dx, dz); this.post.punch = Math.max(this.post.punch, 0.35) } else this.shake(0.035, dx, dz)
+      this.sfx(heavy ? 'heavy' : 'hit')
+      if (heavy) { this.freezeFrame(crit ? 0.055 : 0.04); this.shake(0.16, dx, dz); this.punch(0.35) } else this.shake(0.035, dx, dz)
       if (!me.ultOn) this.charge((d / 9000) * m.ult)
       if (o.elem === 'fire') { e.burn = 3; e.burnDps = Math.max(e.burnDps, base * 0.5 * m.elem) }
       if (o.elem === 'bolt') e.shock = 3
@@ -298,7 +495,7 @@ export class Game {
         if (e.chill >= 1) this.freeze(e, big ? 0.9 : 1.9)
       }
     }
-    if (e.kind === 'boss') this.hud.boss(Math.max(0, e.hp / e.max))
+    if (e.kind === 'boss') this.boss(Math.max(0, e.hp / e.max))
     if (e.hp <= 0) this.die(e, dx, dz, o.elem, o.proc ?? true)
   }
 
@@ -306,7 +503,7 @@ export class Game {
     e.frozen = t
     e.chill = 0
     this.cancel(e)
-    this.snd.play('freeze')
+    this.sfx('freeze')
     for (let i = 0; i < 5; i++) { const a = rand(6.28); this.fx.spike(e.p.x + Math.cos(a) * e.r, e.p.z + Math.sin(a) * e.r, rand(0.5, 1) * e.rig.h * 0.5, 0.35, t, Math.cos(a), Math.sin(a)) }
     this.fx.ground(G.frost, e.p.x, e.p.z, e.r * 2.6, t + 1, ELEM.ice.mid)
   }
@@ -330,7 +527,7 @@ export class Game {
     this.fx.smoke(x, 0.5, z, big ? 9 : 4, e.r * 1.3, [0.22, 0.17, 0.22], big ? 2 : 1.2)
     this.fx.ground(G.ring, x, z, e.r * 3.4, 0.35, c.mid)
     this.fx.light(x, 1.4, z, c.hot, big ? 45 : 18, 0.28)
-    this.snd.play(ice ? 'freeze' : 'kill')
+    this.sfx(ice ? 'freeze' : 'kill')
     this.freezeFrame(big ? 0.12 : 0.035)
     this.shake(big ? 0.55 : 0.12, dx, dz)
     for (let i = boss ? 24 : big ? 8 : Math.random() < 0.75 ? 2 : 1; i--;) this.mote(x, z, false)
@@ -338,18 +535,18 @@ export class Game {
     const me = this.me
     if (this.mods.leech) this.heal(me.max * 0.012 * this.mods.leech)
     if (ice) this.after(0.03, () => this.blast(x, z, 2.5, 190, 'ice', false))
-    if (proc && this.mods.boomKill) this.after(0.09, () => { this.fx.explode(x, z, 2.3, me.hero.elem); this.snd.play('boom'); this.blast(x, z, 2.5, 150 * this.mods.boomKill, me.hero.elem, false) })
+    if (proc && this.mods.boomKill) this.after(0.09, () => { this.fx.explode(x, z, 2.3, me.hero.elem); this.sfx('boom'); this.blast(x, z, 2.5, 150 * this.mods.boomKill, me.hero.elem, false) })
     this.dispose(e)
     if (boss) this.bossDown(x, z)
   }
 
   private bossDown(x: number, z: number) {
-    this.hud.boss(null)
+    this.boss(null)
     this.slowmo = 1.5
     this.freezeFrame(0.25)
     this.shake(1)
-    this.post.punch = 1
-    for (let i = 0; i < 7; i++) this.after(0.1 + i * 0.13, () => { this.fx.explode(x + rand(-3, 3), z + rand(-3, 3), rand(2, 4), i % 2 ? 'void' : 'fire'); this.snd.play('boom'); this.shake(0.35) })
+    this.punch(1)
+    for (let i = 0; i < 7; i++) this.after(0.1 + i * 0.13, () => { this.fx.explode(x + rand(-3, 3), z + rand(-3, 3), rand(2, 4), i % 2 ? 'void' : 'fire'); this.sfx('boom'); this.shake(0.35) })
     for (const s of this.shots) if (s.foe) s.life = 0
     for (const e of [...this.foes]) if (!e.dead) this.hurt(e, 99999, { elem: 'void', proc: false })
     this.queue = []
@@ -370,19 +567,20 @@ export class Game {
     o.hp -= dmg
     o.shake = 1
     if (o.hp > 0) return
+    this.emit('ob', this.world.obstacles.indexOf(o))
     o.on = false
     o.mesh.visible = false
     if (o.kind === 'crystal') {
       this.fx.explode(o.x, o.z, 3.1, 'fire')
       this.fx.debris(o.x, 0.8, o.z, 12, [0xff8a2a, 0xffc060], 0, 0, 10, 0.26, 2)
-      this.snd.play('boom')
+      this.sfx('boom')
       this.shake(0.3)
       this.freezeFrame(0.04)
       this.after(0.07, () => this.blast(o.x, o.z, 3.3, 420, 'fire', true, 13))
     } else {
       this.fx.debris(o.x, 1.3, o.z, 26, [0xa79a9c, 0x8f8388, 0xb8aaa4], 0, 0, 9, 0.48)
       this.fx.smoke(o.x, 0.9, o.z, 12, 1.8, [0.34, 0.3, 0.31], 2)
-      this.snd.play('slam')
+      this.sfx('slam')
       this.shake(0.3)
     }
   }
@@ -391,20 +589,20 @@ export class Game {
     const me = this.me
     if (me.hp >= me.max || me.hp <= 0) return
     me.hp = Math.min(me.max, me.hp + v)
-    this.hud.hp(me.hp, me.max)
+    this.hp()
   }
 
   private charge(k: number) {
     const me = this.me
     if (me.ult >= 1) return
     me.ult = Math.min(1, me.ult + k)
-    if (me.ult >= 1) { this.snd.play('ready'); this.fx.ground(G.ring, me.p.x, me.p.z, 2.6, 0.5, ELEM[me.hero.elem].hot) }
+    if (me.ult >= 1) { this.sfx('ready'); this.fx.ground(G.ring, me.p.x, me.p.z, 2.6, 0.5, ELEM[me.hero.elem].hot) }
   }
 
   hitMe(dmg: number, x: number, z: number) {
     const me = this.me
     if (this.state !== 'play' || me.safe > 0 || me.roll > 0 || me.leap || me.hp <= 0) return
-    const d = Math.round(dmg * LEVELS[this.level].dmg * (1 + (this.wave - 1) * 0.05) * rand(0.95, 1.05)), l = Math.hypot(me.p.x - x, me.p.z - z) || 1
+    const d = Math.round(dmg * LEVELS[this.level].dmg * (this.players.length > 1 ? 1.2 : 1) * (1 + (this.wave - 1) * 0.05) * rand(0.95, 1.05)), l = Math.hypot(me.p.x - x, me.p.z - z) || 1
     const dx = (me.p.x - x) / l, dz = (me.p.z - z) / l
     me.hp = Math.max(0, me.hp - d)
     me.safe = 0.4
@@ -415,12 +613,36 @@ export class Game {
     me.rig.u.uFlashC.value.setRGB(2, 0.35, 0.3)
     this.num(me.p.x, 2.5, me.p.z, `-${d}`, '#ff5a4d', 27)
     this.fx.sparks(me.p.x, 1.1, me.p.z, dx, dz, 12, [4, 0.7, 0.4], 10)
-    this.post.hurt = 1
-    this.shake(0.38, dx, dz)
+    if (me === this.local || this.mode === 'duo') this.post.hurt = 1
+    else this.emit('hurt')
+    this.shake(me === this.local ? 0.38 : 0.2, dx, dz)
     this.freezeFrame(0.05)
-    this.snd.play('hurt')
-    this.hud.hp(me.hp, me.max)
-    if (me.hp <= 0) this.lose()
+    this.sfx('hurt')
+    this.hp()
+    if (me.hp <= 0) { if (this.alive().length) this.fall(); else this.lose() }
+  }
+
+  /** 둘 중 하나만 쓰러졌을 때: 친구가 옆에 서 있으면 일어납니다. */
+  private fall() {
+    const me = this.me, { x, z } = me.p
+    me.rev = me.storm = me.roll = 0
+    me.leap = null
+    me.ultOn = false
+    me.v = { x: 0, z: 0 }
+    this.fx.smoke(x, 0.4, z, 8, 1.2, [0.4, 0.34, 0.35], 1.3)
+    this.shake(0.5)
+    this.sfx('lose')
+    this.banner(`${me.hero.name} 쓰러짐`, '친구 곁에 잠깐 서 있으면 일으킬 수 있어요')
+  }
+
+  private help(dt: number) {
+    for (const p of this.players) {
+      if (p.hp > 0) continue
+      const by = this.alive().some((q) => Math.hypot(q.p.x - p.p.x, q.p.z - p.p.z) < 2.4)
+      p.rev = clamp(p.rev + (by ? dt / 2 : -dt / 4), 0, 1)
+      if (by && Math.random() < dt * 20) { const a = rand(6.283); this.fx.sparks(p.p.x + Math.cos(a), 0.2, p.p.z + Math.sin(a), 0, 0, 1, [0.8, 3, 1.2], 5, 0.3) }
+      if (p.rev >= 1) { this.revive(p); this.fx.ground(G.ring, p.p.x, p.p.z, 3, 0.5, [0.8, 2.6, 1]) }
+    }
   }
 
   private lose() {
@@ -428,16 +650,19 @@ export class Game {
     this.state = 'over'
     this.input.release()
     this.slowmo = 1.2
-    me.rig.root.visible = false
-    this.aimRing?.end()
+    for (const p of this.players) { p.rig.root.visible = false; p.ring?.end() }
     this.fx.debris(x, 1, z, 22, shardsOf(me.hero.id), 0, 0, 9, 0.28, 0.6)
     this.fx.explode(x, z, 2.5, me.hero.elem)
     this.shake(0.8)
-    this.snd.play('boom')
-    this.after(0.8, () => { this.snd.play('lose'); this.snd.mood = 0; this.finish(false) })
+    this.sfx('boom')
+    this.after(0.8, () => { this.sfx('lose'); this.mood(0); this.finish(false) })
   }
 
-  private finish(win: boolean) { this.hud.over(win, { wave: this.wave, score: Math.round(this.score), kills: this.kills, time: this.time, combo: this.bestCombo }) }
+  private finish(win: boolean) {
+    const s = { wave: this.wave, score: Math.round(this.score), kills: this.kills, time: this.time, combo: this.bestCombo }
+    this.emit('over', win, s)
+    this.hud.over(win, s)
+  }
 
   // ── 영웅 기술 ────────────────────────────────
 
@@ -457,17 +682,23 @@ export class Game {
     return Math.atan2(t.p.x + t.v.x * k - p.x, t.p.z + t.v.z * k - p.z)
   }
 
-  private shot(x: number, z: number, a: number, speed: number, o: { r: number; life: number; dmg: number; elem: Elem; foe?: boolean; pierce?: number; heavy?: boolean; size?: number; y?: number }) {
+  private shot(x: number, z: number, a: number, speed: number, o: ShotOpt, id = this.nextId++) {
+    this.emit('s', x, z, a, speed, o, id)
     const ice = o.elem === 'ice' && !o.foe, m = new THREE.Mesh(ice ? this.icicle : this.blob, this.shotMat[o.elem]), s = o.size ?? 0.2
     m.scale.setScalar(s)
     m.rotation.y = a
     const y = o.y ?? 1
     m.position.set(x, y, z)
     this.scene.add(m)
-    this.shots.push({ x, y, z, vx: Math.sin(a) * speed, vz: Math.cos(a) * speed, r: o.r, life: o.life, dmg: o.dmg, elem: o.elem, foe: !!o.foe, pierce: o.pierce ?? 0, hit: new Set(), heavy: !!o.heavy, mesh: m, puff: 0 })
+    this.shots.push({ x, y, z, vx: Math.sin(a) * speed, vz: Math.cos(a) * speed, r: o.r, life: o.life, dmg: o.dmg, elem: o.elem, foe: !!o.foe, pierce: o.pierce ?? 0, hit: new Set(), heavy: !!o.heavy, mesh: m, puff: 0, id, owner: o.foe ? null : this.me })
   }
 
   private attack() {
+    this.fine = true
+    this.strikeOut()
+    this.fine = false
+  }
+  private strikeOut() {
     const me = this.me, h = me.hero, m = this.mods, a = me.face, sx = Math.sin(a), sz = Math.cos(a)
     me.cd = h.every / m.rate
     me.combo = (me.combo + 1) % 3
@@ -484,12 +715,12 @@ export class Game {
       for (let i = 0; i < n; i++) this.shot(x, z, a + lerp(-w / 2, w / 2, n > 1 ? i / (n - 1) : 0.5) + rand(-0.04, 0.04), rand(19, 24), { r: 0.34, life: h.range / 22, dmg: h.dmg * (heavy ? 1.35 : 1), elem: 'fire', heavy: heavy && i % 3 === 0, size: rand(0.14, 0.22) })
       this.fx.ground(G.cone, me.p.x, me.p.z, heavy ? 5.6 : 4.2, 0.3, c.mid, { rot: a, p: w * 0.72 })
       for (let i = 0; i < (heavy ? 16 : 8); i++) { const q = a + rand(-w / 2, w / 2), s = rand(5, 15); this.fx.p(x, 0.9, z, Math.sin(q) * s, rand(0.2, 1.8), Math.cos(q) * s, c.mid, { life: rand(0.22, 0.42), size: 0.5, grow: 1.5, kind: FIRE, drag: 3, add: 0.4 }) }
-      this.snd.play('fire')
+      this.sfx('fire')
     } else if (h.id === 'buru') {
       const n = 1 + m.multi
       for (let i = 0; i < n; i++) this.shot(x, z, a + (i - (n - 1) / 2) * 0.14, heavy ? 30 : 25, { r: heavy ? 0.6 : 0.4, life: h.range / 25, dmg: h.dmg * (heavy ? 1.7 : 1) * (n > 1 ? 0.8 : 1), elem: 'ice', pierce: heavy ? 99 : 3, heavy, size: heavy ? 1.35 : 0.85 })
       for (let i = 0; i < 6; i++) this.fx.p(x, 1, z, sx * rand(2, 8) + rand(-2, 2), rand(0, 2), sz * rand(2, 8) + rand(-2, 2), [0.5, 0.7, 0.85], { life: 0.45, size: 0.4, grow: 0.9, kind: SMOKE, add: 0.4, drag: 4 })
-      this.snd.play('ice')
+      this.sfx('ice')
     } else {
       // 조준 방향에서 가장 가까운 적을 찾아 번개를 이어 붙입니다.
       let t: Enemy | null = null, bs = Infinity
@@ -500,7 +731,7 @@ export class Game {
         const s = d + off * 7
         if (s < bs) { bs = s; t = e }
       }
-      this.snd.play('zap')
+      this.sfx('zap')
       let fx = x, fy = 1.35, fz = z
       if (!t) {
         const ex = me.p.x + sx * h.range, ez = me.p.z + sz * h.range
@@ -529,28 +760,28 @@ export class Game {
 
   private dodge() {
     const me = this.me
-    if (this.state !== 'play' || this.paused || me.dodgeCd > 0 || me.roll > 0 || me.leap) return
-    const l = Math.hypot(this.input.mx, this.input.my)
-    me.rollDir = l > 0.15 ? { x: this.input.mx / l, z: this.input.my / l } : { x: Math.sin(me.face), z: Math.cos(me.face) }
+    if (this.state !== 'play' || this.paused || me.hp <= 0 || me.dodgeCd > 0 || me.roll > 0 || me.leap) return
+    const l = Math.hypot(me.ctl.mx, me.ctl.my)
+    me.rollDir = l > 0.15 ? { x: me.ctl.mx / l, z: me.ctl.my / l } : { x: Math.sin(me.face), z: Math.cos(me.face) }
     me.roll = 0.3
     me.dodgeCd = 1.7 / this.mods.dodge
     me.safe = Math.max(me.safe, 0.36)
-    this.snd.play('dodge')
+    this.sfx('dodge')
     this.fx.smoke(me.p.x, 0.3, me.p.z, 6, 0.9, [0.4, 0.34, 0.35], 1)
-    if (this.mods.dodgeBlast) {
+    if (this.mods.dodgeBlast && this.mode !== 'guest') {
       const { x, z } = me.p
-      this.after(0.22, () => { this.fx.explode(x, z, 2.7, me.hero.elem); this.snd.play('boom'); this.shake(0.2); this.blast(x, z, 2.9, 260 * this.mods.dodgeBlast, me.hero.elem, true) })
+      this.after(0.22, () => { this.fx.explode(x, z, 2.7, me.hero.elem); this.sfx('boom'); this.shake(0.2); this.blast(x, z, 2.9, 260 * this.mods.dodgeBlast, me.hero.elem, true) })
     }
   }
 
   private ult() {
     const me = this.me, { x, z } = me.p
-    if (this.state !== 'play' || this.paused || me.ult < 1 || me.leap || me.roll > 0) return
+    if (this.state !== 'play' || this.paused || me.hp <= 0 || me.ult < 1 || me.leap || me.roll > 0) return
     me.ult = 0
     me.safe = 0.7
     const c = ELEM[me.hero.elem]
     this.fx.light(x, 2.5, z, c.hot, 22, 0.5)
-    this.zoom = 1
+    if (me === this.local) this.zoom = 1
     if (me.hero.id === 'gudeul') {
       const t = this.nearest(x + Math.sin(me.face) * 4, z + Math.cos(me.face) * 4, 7)
       const to = t ? { x: t.p.x, z: t.p.z } : { x: x + Math.sin(me.face) * 5, z: z + Math.cos(me.face) * 5 }
@@ -560,13 +791,13 @@ export class Game {
       me.ultOn = true
       this.fx.ground(G.warn, to.x, to.z, 5.4, 0.6, [2.4, 1.1, 0.3])
       this.fx.fire(x, 0.2, z, 18, 1.2, c.mid, 1.6, 5)
-      this.snd.play('dodge')
+      this.sfx('dodge')
     } else if (me.hero.id === 'buru') {
-      this.snd.play('boom')
-      this.snd.play('freeze')
+      this.sfx('boom')
+      this.sfx('freeze')
       this.freezeFrame(0.09)
       this.shake(0.75)
-      this.post.punch = 1
+      this.punch(1)
       this.fx.ripple(x, 1, z, 10, 2, 0.7)
       this.fx.ground(G.ring, x, z, 9.6, 0.7, c.mid)
       this.fx.ground(G.frost, x, z, 9, 5, c.mid)
@@ -575,7 +806,7 @@ export class Game {
         const r = 2 + k * 2
         for (let i = 0; i < 8 + k * 5; i++) { const a = (i / (8 + k * 5)) * 6.283 + rand(0.2), q = r + rand(-0.5, 0.5); this.fx.spike(x + Math.cos(a) * q, z + Math.sin(a) * q, rand(0.9, 2.2) + k * 0.25, rand(0.35, 0.65), rand(1.1, 1.7), Math.cos(a), Math.sin(a)) }
       })
-      for (let i = 0; i < 26; i++) { const a = rand(6.283), s = rand(6, 19); this.fx.p(x, 0.6, z, Math.cos(a) * s, rand(0, 2), Math.sin(a) * s, [0.34, 0.52, 0.68], { life: rand(0.5, 1), size: 0.8, grow: 1.8, kind: SMOKE, add: 0.1, drag: 2.6 }) }
+      for (let i = 0; i < 26; i++) { const a = rand(6.283), s = rand(6, 19); this.fine = true; this.fx.p(x, 0.6, z, Math.cos(a) * s, rand(0, 2), Math.sin(a) * s, [0.34, 0.52, 0.68], { life: rand(0.5, 1), size: 0.8, grow: 1.8, kind: SMOKE, add: 0.1, drag: 2.6 }); this.fine = false }
       for (const e of [...this.foes]) {
         const dx = e.p.x - x, dz = e.p.z - z, d = Math.hypot(dx, dz)
         if (d > 9 + e.r || e.rise > 0.6) continue
@@ -587,7 +818,7 @@ export class Game {
       me.ultOn = true
       this.fx.ground(G.ring, x, z, 7, 0.6, c.hot)
       for (let i = 0; i < 6; i++) this.fx.bolt(x, 1.6, z, x + rand(-5, 5), 9, z + rand(-5, 5), c.mid, 0.4, 0.3)
-      this.snd.play('thunder')
+      this.sfx('thunder')
       this.shake(0.4)
     }
   }
@@ -603,10 +834,10 @@ export class Game {
     this.fx.ground(G.lava, x, z, 6.2, 5, ELEM.fire.hot)
     this.fx.debris(x, 0.3, z, 34, [0x8f8388, 0x6b5f66, 0xff8a2a], 0, 0, 13, 0.4, 1.4)
     for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; this.fx.fire(x + Math.cos(a) * 3, 0.1, z + Math.sin(a) * 3, 3, 0.7, ELEM.fire.mid, 1.7, 6) }
-    this.snd.play('boom')
-    this.snd.play('slam')
+    this.sfx('boom')
+    this.sfx('slam')
     this.shake(1)
-    this.post.punch = 1
+    this.punch(1)
     this.freezeFrame(0.11)
     this.blast(x, z, 5.6, 980, 'fire', true, 17)
     for (let i = 1; i <= 6; i++) this.after(i * 0.45, () => { for (const e of [...this.foes]) if (Math.hypot(e.p.x - x, e.p.z - z) < 5.6 + e.r) this.hurt(e, 70, { elem: 'fire', quiet: true }); this.fx.fire(x + rand(-4, 4), 0.1, z + rand(-4, 4), 4, 0.6, ELEM.fire.mid, 1.1, 3) })
@@ -622,7 +853,7 @@ export class Game {
     this.fx.ground(G.scorch, x, z, 2, 5, c.hot)
     this.fx.sparks(x, 0.3, z, 0, 0, 20, c.hot, 15, 1, 0.36)
     this.fx.ripple(x, 0.5, z, 3, 0.8, 0.3)
-    this.snd.play('thunder')
+    this.sfx('thunder')
     this.shake(0.3)
     this.blast(x, z, 2.5, 330, 'bolt', true, 8)
   }
@@ -630,37 +861,39 @@ export class Game {
   // ── 적 ──────────────────────────────────────
 
   spawn(kind: Foe, x?: number, z?: number) {
-    const me = this.me, d = FOES[kind], lv = LEVELS[this.level]
+    const d = FOES[kind], lv = LEVELS[this.level]
     let px = x ?? 0, pz = z ?? 0
     if (x === undefined) for (let i = 0; i < 20; i++) {
       const a = rand(6.283), r = kind === 'boss' ? 7 : rand(9, 17)
       px = Math.cos(a) * r; pz = Math.sin(a) * r
-      if (Math.hypot(px - me.p.x, pz - me.p.z) > 7) break
+      if (this.players.every((p) => Math.hypot(px - p.p.x, pz - p.p.z) > 7)) break
     }
     const q = { x: px, z: pz }
     this.world.collide(q, d.r)
-    const rig = makeRig(kind), hp = Math.round(d.hp * lv.hp * (1 + (this.wave - 1) * 0.13) * (kind === 'boss' ? 1 / 2.17 * (1 + Math.max(0, this.wave - 10) * 0.14) : 1))
+    const rig = makeRig(kind), hp = Math.round(d.hp * lv.hp * (this.players.length > 1 ? (kind === 'boss' ? 2.6 : 1.8) : 1) * (1 + (this.wave - 1) * 0.13) * (kind === 'boss' ? 1 / 2.17 * (1 + Math.max(0, this.wave - 10) * 0.14) : 1))
     rig.root.visible = false
     this.scene.add(rig.root)
     const e: Enemy = {
       id: this.nextId++, kind, rig, p: new THREE.Vector3(q.x, 0, q.z), v: { x: 0, z: 0 }, hp, max: hp, r: d.r, face: 0, scale: kind === 'boss' ? 1 : rand(0.94, 1.1),
       rise: kind === 'boss' ? 2 : 1.15, stun: 0, act: null, cd: rand(0.3, 1.3), walk: rand(6), burn: 0, burnDps: 0, burnTick: 0, chill: 0, frozen: 0, shock: 0,
-      flash: 0, squash: 0, lean: { x: 0, z: 0 }, dead: false, dmg: d.dmg, pat: 0, rage: false, barT: 0, lastHit: 0, idle: 0,
+      flash: 0, squash: 0, lean: { x: 0, z: 0 }, dead: false, dmg: d.dmg, pat: 0, rage: false, barT: 0, lastHit: 0, idle: 0, tx: q.x, tz: q.z,
     }
     this.foes.push(e)
     this.fx.ground(G.portal, q.x, q.z, d.r * 2.5, kind === 'boss' ? 2.4 : 1.5, ELEM.void.mid)
-    if (kind === 'boss') { this.hud.boss(1); this.shake(0.5); this.snd.play('slam') }
+    if (kind === 'boss') { this.boss(1); this.shake(0.5); this.sfx('slam') }
   }
 
   private act(e: Enemy, k: string, len: number, o: Partial<Act> = {}) { e.act = { k, t: 0, len, x: e.p.x, z: e.p.z, dx: Math.sin(e.face), dz: Math.cos(e.face), ...o } }
+
+  private hitAll(dmg: number, x: number, z: number, r: number) { for (const p of this.players) if (Math.hypot(x - p.p.x, z - p.p.z) < r) this.as(p, () => this.hitMe(dmg, x, z)) }
 
   private foeSlam(x: number, z: number, r: number, dmg: number, e: Elem) {
     this.fx.explode(x, z, r * 0.8, e)
     this.fx.ground(G.lava, x, z, r, 2.6, ELEM[e].mid)
     this.fx.debris(x, 0.3, z, 14, [0x8f8388, 0x6b5f66], 0, 0, 9, 0.34)
-    this.snd.play('slam')
+    this.sfx('slam')
     this.shake(clamp(0.7 - Math.hypot(x - this.me.p.x, z - this.me.p.z) * 0.04, 0.1, 0.6))
-    if (Math.hypot(x - this.me.p.x, z - this.me.p.z) < r + 0.35) this.hitMe(dmg, x, z)
+    this.hitAll(dmg, x, z, r + 0.35)
     for (const o of this.world.obstacles) if (o.on && Math.hypot(o.x - x, o.z - z) < r + o.r) this.smash(o, 700)
   }
 
@@ -693,20 +926,20 @@ export class Game {
         // 오래 맞지 않은 적은 더 가까이 다가와 웨이브가 늘어지지 않게 합니다.
         const bold = e.idle > 9, s = d > (bold ? 3.5 : 9.5) ? 1 : d < (bold ? 2.5 : 6.5) ? -1 : 0, side = bold ? 0 : e.id % 2 ? 0.55 : -0.55
         go((dx / d) * s - (dz / d) * side, (dz / d) * s + (dx / d) * side, def.speed)
-        if (e.cd <= 0 && d < 12) { this.act(e, 'spit', 0.6); this.snd.play('warn') }
+        if (e.cd <= 0 && d < 12) { this.act(e, 'spit', 0.6); this.sfx('warn') }
       } else if (e.kind === 'roller') {
         go(dx / d, dz / d, d > 5 ? def.speed : def.speed * 0.3)
         if (e.cd <= 0 && d < 10.5) {
           const len = 11
           this.act(e, 'aim', 0.85, { dx: dx / d, dz: dz / d, g: this.fx.ground(G.line, e.p.x + (dx / d) * len * 0.5, e.p.z + (dz / d) * len * 0.5, 0.85, 0.85, [2.6, 0.35, 0.2], { rz: len * 0.5, rot: want, hold: true }) })
-          this.snd.play('warn')
+          this.sfx('warn')
         }
       } else if (e.kind === 'bomber') {
         go(dx / d, dz / d, def.speed)
-        if (near < 1.5) { this.act(e, 'fuse', 0.8, { g: this.fx.ground(G.warn, e.p.x, e.p.z, 3, 0.8, [2.6, 0.7, 0.15], { hold: true }) }); this.snd.play('warn') }
+        if (near < 1.5) { this.act(e, 'fuse', 0.8, { g: this.fx.ground(G.warn, e.p.x, e.p.z, 3, 0.8, [2.6, 0.7, 0.15], { hold: true }) }); this.sfx('warn') }
       } else if (e.kind === 'brute') {
         go(dx / d, dz / d, near > 1.8 ? def.speed : 0)
-        if (near < 2.6 && e.cd <= 0) { const x = e.p.x + (dx / d) * 2, z = e.p.z + (dz / d) * 2; this.act(e, 'slam', 0.95, { x, z, g: this.fx.ground(G.warn, x, z, 3.3, 0.95, [2.6, 0.35, 0.2], { hold: true }) }); this.snd.play('warn') }
+        if (near < 2.6 && e.cd <= 0) { const x = e.p.x + (dx / d) * 2, z = e.p.z + (dz / d) * 2; this.act(e, 'slam', 0.95, { x, z, g: this.fx.ground(G.warn, x, z, 3.3, 0.95, [2.6, 0.35, 0.2], { hold: true }) }); this.sfx('warn') }
       } else this.bossThink(e, d, dx / d, dz / d, go)
       return
     }
@@ -735,13 +968,13 @@ export class Game {
         break
       case 'aim':
         e.face = Math.atan2(a.dx, a.dz)
-        if (a.t >= a.len) { a.g?.end(); this.act(e, 'dash', 0.62, { dx: a.dx, dz: a.dz }); this.snd.play('dodge') }
+        if (a.t >= a.len) { a.g?.end(); this.act(e, 'dash', 0.62, { dx: a.dx, dz: a.dz }); this.sfx('dodge') }
         break
       case 'dash':
         e.v.x = a.dx * 18; e.v.z = a.dz * 18
         this.fx.smoke(e.p.x, 0.2, e.p.z, 1, 0.5, [0.35, 0.28, 0.28], 0.9)
         this.fx.sparks(e.p.x, 0.15, e.p.z, -a.dx, -a.dz, 2, ELEM.fire.hot, 7, 0.5)
-        if (d < e.r + 0.65) this.hitMe(e.dmg, e.p.x, e.p.z)
+        this.hitAll(e.dmg, e.p.x, e.p.z, e.r + 0.65)
         if (a.t >= a.len) { e.act = null; e.cd = rand(2, 3.2); e.stun = 0.5 }
         break
       case 'fuse':
@@ -753,9 +986,9 @@ export class Game {
           const { x, z } = e.p
           this.cancel(e)
           this.fx.explode(x, z, 3, 'fire')
-          this.snd.play('boom')
+          this.sfx('boom')
           this.shake(0.35)
-          if (d < 3.3) this.hitMe(e.dmg, x, z)
+          this.hitAll(e.dmg, x, z, 3.3)
           e.hp = 0
           this.die(e, 0, 0, 'fire', false)
           this.blast(x, z, 3, 300, 'fire', true)
@@ -784,19 +1017,19 @@ export class Game {
           const n = e.rage ? 9 : 7, off = e.pat % 2 ? 0.09 : 0
           for (let i = 0; i < n; i++) this.shot(e.p.x + Math.sin(e.face) * 2, e.p.z + Math.cos(e.face) * 2, e.face + (i - (n - 1) / 2) * 0.19 + off, 9.5, { r: 0.4, life: 2.4, dmg: e.dmg * 0.5, elem: 'void', foe: true, size: 0.34 })
           this.fx.flash(e.p.x + Math.sin(e.face) * 2, 2.6, e.p.z + Math.cos(e.face) * 2, ELEM.void.hot, 4)
-          this.snd.play('zap')
+          this.sfx('zap')
           e.pat++
         }
         if (a.t >= a.len) { e.act = null; e.pat = 0; e.cd = 1 }
         break
       case 'baim':
         e.face = Math.atan2(a.dx, a.dz)
-        if (a.t >= a.len) { a.g?.end(); this.act(e, 'bdash', 0.75, { dx: a.dx, dz: a.dz }); this.snd.play('slam') }
+        if (a.t >= a.len) { a.g?.end(); this.act(e, 'bdash', 0.75, { dx: a.dx, dz: a.dz }); this.sfx('slam') }
         break
       case 'bdash':
         e.v.x = a.dx * 19; e.v.z = a.dz * 19
         this.fx.smoke(e.p.x, 0.3, e.p.z, 2, 1.6, [0.35, 0.28, 0.32], 2)
-        if (d < e.r + 0.7) this.hitMe(e.dmg, e.p.x, e.p.z)
+        this.hitAll(e.dmg, e.p.x, e.p.z, e.r + 0.7)
         for (const o of this.world.obstacles) if (o.on && Math.hypot(o.x - e.p.x, o.z - e.p.z) < e.r + o.r + 0.6) this.smash(o, 5000)
         if (a.t >= a.len) { const { x, z } = e.p; e.act = null; e.cd = 1.4; e.stun = 0.8; this.foeSlam(x + a.dx * 1.5, z + a.dz * 1.5, 3, e.dmg * 0.7, 'rock') }
         break
@@ -811,8 +1044,8 @@ export class Game {
       e.rig.u.uGlow.value = 1.9
       this.fx.explode(e.p.x, e.p.z, 5, 'void')
       this.shake(0.8)
-      this.snd.play('boom')
-      this.hud.banner('거암왕이 화났다!', '더 빠르고 거세져요')
+      this.sfx('boom')
+      this.banner('거암왕이 화났다!', '더 빠르고 거세져요')
       for (let i = 0; i < 5; i++) this.spawn(i < 3 ? 'pebble' : 'bomber')
       e.cd = 1
       return
@@ -820,7 +1053,7 @@ export class Game {
     if (e.cd > 0) return
     e.pat = 0
     const r = Math.random()
-    this.snd.play('warn')
+    this.sfx('warn')
     if (d < 6.5 && r < 0.6) {
       const x = e.p.x + nx * 3.2, z = e.p.z + nz * 3.2
       this.act(e, 'bslam', 1.1 * k, { x, z, g: this.fx.ground(G.warn, x, z, 5, 1.1 * k, red, { hold: true }) })
@@ -841,6 +1074,7 @@ export class Game {
   }
 
   private mote(x: number, z: number, heal: boolean) {
+    this.emit('m', x, z, heal)
     if (this.motes.length < 160) this.motes.push({ x, y: 0.8, z, vx: rand(-4, 4), vy: rand(4, 8), vz: rand(-4, 4), t: 0, heal })
   }
 
@@ -853,61 +1087,80 @@ export class Game {
     if (this.state === 'pick') dt *= 0.12
     if (this.slowmo > 0) { this.slowmo -= real; dt *= 0.3 }
     if (this.stop > 0) { this.stop -= real; dt *= 0.06 }
-    const me = this.me
+    if (this.mode === 'guest') { this.guest(Math.min(real, 0.05), real); return }
 
     for (const l of this.later) l.t -= dt
     const due = this.later.filter((l) => l.t <= 0)
     if (due.length) { this.later = this.later.filter((l) => l.t > 0); for (const l of due) l.f() }
 
-    if (this.state === 'play') { this.time += dt; this.control(dt); this.waves(dt) }
-    this.animateMe(dt)
-    for (const e of this.foes) if (!e.dead) this.updateFoe(e, dt)
+    if (this.state === 'play') {
+      this.time += dt
+      this.sense()
+      for (const p of this.players) if (p.hp > 0) this.as(p, () => this.control(dt))
+      this.tether()
+      this.help(dt)
+      this.waves(dt)
+    }
+    this.quiet(() => { for (const p of this.players) this.as(p, () => this.animateMe(dt)) })
+    for (const e of this.foes) if (!e.dead) this.as(this.near(e.p.x, e.p.z), () => this.updateFoe(e, dt))
     this.separate()
     this.foes = this.foes.filter((e) => !e.dead)
     this.updateShots(dt)
-    this.updateMotes(dt)
-    this.updateOrbs(dt)
+    this.quiet(() => this.updateMotes(dt))
+    for (const p of this.players) this.as(p, () => this.updateOrbs(dt))
     if (this.comboT > 0 && (this.comboT -= dt) <= 0) { this.combo = 0; this.hud.combo(0) }
+    this.mates()
+    if (this.mode === 'host') this.broadcast(real)
+    this.scenery(dt, real)
+  }
+
+  private scenery(dt: number, real: number) {
     for (const n of this.nums) n.t += dt
     this.nums = this.nums.filter((n) => n.t < n.life)
 
     // 반딧불
-    if (Math.random() < dt * 9) { const a = rand(6.283), r = rand(4, 20); this.fx.p(Math.cos(a) * r, rand(0.3, 2.5), Math.sin(a) * r, rand(-0.4, 0.4), rand(0.1, 0.5), rand(-0.4, 0.4), [1.2, 1.5, 0.7], { life: rand(2, 4), size: 0.16 }) }
-    this.fx.update(dt)
+    if (Math.random() < dt * 9) { const a = rand(6.283), r = rand(4, 20); this.raw.p(Math.cos(a) * r, rand(0.3, 2.5), Math.sin(a) * r, rand(-0.4, 0.4), rand(0.1, 0.5), rand(-0.4, 0.4), [1.2, 1.5, 0.7], { life: rand(2, 4), size: 0.16 }) }
+    this.raw.update(dt)
     this.camera(real, dt)
-    this.world.update(dt, me.p, this.focus)
+    this.world.update(dt, this.local.p, this.focus)
   }
 
-  private waves(dt: number) {
-    const live = this.foes.length
-    this.hud.wave(this.wave, this.queue.length + live, this.endless)
-    const cap = Math.min(20, 8 + this.wave)
-    if (this.queue.length) {
-      this.spawnT -= dt
-      if (this.spawnT <= 0 && live < cap) {
-        for (let i = Math.min(this.queue.length, cap - live, 3 + Math.floor(this.wave / 3)); i--;) this.spawn(this.queue.shift()!)
-        this.spawnT = live < 4 ? 1 : 2
-      }
-    } else if (!live && this.me.hp > 0) {
-      if (this.clearT < 0) { this.clearT = this.wave % LAST_WAVE === 0 ? 2.6 : 1.3; this.world.pulse(0.8) }
-      this.clearT -= dt
-      if (this.clearT <= 0) {
-        this.clearT = -1
-        if (this.wave === LAST_WAVE) { this.state = 'over'; this.input.release(); this.snd.play('win'); this.snd.mood = 0; this.finish(true) } else this.offer()
-      }
-    }
+  private mates() {
+    const m = this.players.find((p) => p !== this.local)
+    if (m) this.hud.mate({ name: m.hero.name, hp: Math.max(0, m.hp / m.max), ult: m.ult })
   }
 
-  private control(dt: number) {
-    const me = this.me, i = this.input, m = this.mods
+  /** 한 화면에 둘이 있으므로 너무 멀어지지 않게 묶습니다. */
+  private tether() {
+    if (this.mode !== 'duo') return
+    const [a, b] = this.players, dx = b.p.x - a.p.x, dz = b.p.z - a.p.z, d = Math.hypot(dx, dz), over = (d - 17) / 2
+    if (over <= 0) return
+    a.p.x += (dx / d) * over; a.p.z += (dz / d) * over
+    b.p.x -= (dx / d) * over; b.p.z -= (dz / d) * over
+  }
+
+  // ── 조작 읽기 ─────────────────────────────────
+
+  private sense() {
+    this.as(this.local, () => this.readLocal())
+    const q = this.players.find((p) => p !== this.local)
+    if (!q) return
+    if (this.mode === 'host') { q.ctl = this.remoteIn; return }
+    const s = this.second?.()
+    if (!s) return
+    let want: number | null = null
+    if (s.aim) want = Math.atan2(s.aim.x, s.aim.y)
+    else if (s.fire) { const t = this.nearest(q.p.x, q.p.z, q.hero.range + 8); if (t) want = this.as2(q, () => this.lead(t)) }
+    q.ctl = { mx: s.mx, my: s.my, fire: s.fire, want: want ?? (Math.hypot(s.mx, s.my) > 0.1 ? Math.atan2(s.mx, s.my) : null) }
+    if (s.dodge) this.as(q, () => this.dodge())
+    if (s.ult) this.as(q, () => this.ult())
+  }
+  private as2<T>(p: Player, f: () => T): T { const o = this.me; this.me = p; try { return f() } finally { this.me = o } }
+
+  /** 조준: 마우스 → 스틱 → 가장 가까운 적 → 이동 방향 */
+  private readLocal() {
+    const me = this.me, i = this.input
     i.poll()
-    me.cd -= dt
-    me.safe -= dt
-    me.dodgeCd -= dt
-    this.hud.dodge(clamp(1 - (me.dodgeCd * m.dodge) / 1.7, 0, 1))
-    this.hud.ult(me.ult, me.ult >= 1)
-
-    // 조준: 마우스 → 스틱 → 가장 가까운 적
     let want: number | null = null
     if (i.mouse) {
       const r = new THREE.Raycaster()
@@ -916,8 +1169,43 @@ export class Game {
       if (d.y < 0) want = Math.atan2(o.x + d.x * t - me.p.x, o.z + d.z * t - me.p.z)
     } else if (i.aim) want = Math.atan2(i.aim.x, i.aim.y)
     else if (i.fire) { const t = this.nearest(me.p.x, me.p.z, me.hero.range + 8); if (t) want = this.lead(t) }
-    const mv = Math.hypot(i.mx, i.my)
-    if (want === null && mv > 0.1) want = Math.atan2(i.mx, i.my)
+    if (want === null && Math.hypot(i.mx, i.my) > 0.1) want = Math.atan2(i.mx, i.my)
+    me.ctl = { mx: i.mx, my: i.my, want, fire: i.fire }
+  }
+
+  private waves(dt: number) {
+    const live = this.foes.length
+    this.hud.wave(this.wave, this.queue.length + live, this.endless)
+    this.leftN = this.queue.length + live
+    const cap = Math.min(20, 8 + this.wave) + (this.players.length > 1 ? 4 : 0)
+    if (this.queue.length) {
+      this.spawnT -= dt
+      if (this.spawnT <= 0 && live < cap) {
+        for (let i = Math.min(this.queue.length, cap - live, 3 + Math.floor(this.wave / 3)); i--;) this.spawn(this.queue.shift()!)
+        this.spawnT = live < 4 ? 1 : 2
+      }
+    } else if (!live && this.alive().length) {
+      if (this.clearT < 0) { this.clearT = this.wave % LAST_WAVE === 0 ? 2.6 : 1.3; this.pulse(0.8) }
+      this.clearT -= dt
+      if (this.clearT <= 0) {
+        this.clearT = -1
+        if (this.wave === LAST_WAVE) { this.state = 'over'; this.input.release(); this.sfx('win'); this.mood(0); this.finish(true) } else this.offer()
+      }
+    }
+  }
+
+  private gauges() {
+    const me = this.local
+    this.hud.dodge(clamp(1 - (me.dodgeCd * me.mods.dodge) / 1.7, 0, 1))
+    this.hud.ult(me.ult, me.ult >= 1)
+  }
+
+  private control(dt: number) {
+    const me = this.me, i = me.ctl, want = i.want
+    me.cd -= dt
+    me.safe -= dt
+    me.dodgeCd -= dt
+    if (me === this.local) this.gauges()
     if (want !== null && !me.leap) me.face += angDiff(want, me.face) * damp(i.fire ? 34 : 17, dt)
 
     if (me.leap) {
@@ -929,6 +1217,29 @@ export class Game {
       if (t >= 1) this.slam()
       return
     }
+    const free = me.roll <= 0
+    this.move(dt)
+    if (free && i.fire && me.cd <= 0) {
+      // 몸이 도는 중이어도 조준한 쪽으로 정확히 나가야 이동하며 뒤로 쏠 수 있습니다.
+      if (want !== null) me.face = want
+      this.attack()
+      if (me === this.local) this.input.flick = null
+    }
+    if (me.storm > 0) {
+      me.storm -= dt
+      if (2.4 - me.storm > me.stormN * 0.17) {
+        me.stormN++
+        const list = this.foes.filter((e) => !e.dead && e.rise <= 0.6 && Math.hypot(e.p.x - me.p.x, e.p.z - me.p.z) < 12), t = list[Math.floor(rand(list.length))]
+        const a = rand(6.283), r = rand(2, 6)
+        this.strike(t ? t.p.x : me.p.x + Math.cos(a) * r, t ? t.p.z : me.p.z + Math.sin(a) * r)
+      }
+      if (me.storm <= 0) me.ultOn = false
+    }
+  }
+
+  /** 걷기와 구르기. 손님 기기도 제 영웅은 이 함수로 먼저 움직여 봅니다. */
+  private move(dt: number) {
+    const me = this.me, i = me.ctl, m = this.mods
     if (me.roll > 0) {
       me.roll -= dt
       me.v.x = me.rollDir.x * 19
@@ -941,32 +1252,27 @@ export class Game {
       const sp = me.hero.speed * m.speed * (i.fire ? 0.82 : 1), k = damp(13, dt)
       me.v.x += (i.mx * sp - me.v.x) * k
       me.v.z += (i.my * sp - me.v.z) * k
-      if (i.fire && me.cd <= 0) {
-        // 몸이 도는 중이어도 조준한 쪽으로 정확히 나가야 이동하며 뒤로 쏠 수 있습니다.
-        if (want !== null) me.face = want
-        this.attack()
-        i.flick = null
-      }
     }
     me.p.x += me.v.x * dt
     me.p.z += me.v.z * dt
     this.world.collide(me.p, 0.55)
-    if (me.storm > 0) {
-      me.storm -= dt
-      if (2.4 - me.storm > me.stormN * 0.17) {
-        me.stormN++
-        const list = this.foes.filter((e) => !e.dead && e.rise <= 0.6 && Math.hypot(e.p.x - me.p.x, e.p.z - me.p.z) < 12), t = list[Math.floor(rand(list.length))]
-        const a = rand(6.283), r = rand(2, 6)
-        this.strike(t ? t.p.x : me.p.x + Math.cos(a) * r, t ? t.p.z : me.p.z + Math.sin(a) * r)
-      }
-      if (me.storm <= 0) me.ultOn = false
-    }
-    this.aimRing?.set(me.p.x, me.p.z)
   }
 
   private animateMe(dt: number) {
     const me = this.me, r = me.rig, sp = Math.hypot(me.v.x, me.v.z)
-    if (me.hp <= 0) return
+    me.ring?.set(me.p.x, me.p.z)
+    r.root.rotation.order = 'YXZ'
+    r.root.rotation.x = 0
+    if (me.hp <= 0) {
+      // 쓰러진 모습
+      if (this.players.length < 2 || this.state === 'over') return
+      r.root.visible = true
+      r.root.position.set(me.p.x, 0.45, me.p.z)
+      r.root.rotation.x = -1.35
+      r.u.uGlow.value = 0.25
+      r.u.uFlash.value = 0
+      return
+    }
     if (this.state === 'menu') { this.menuT += dt; me.v.x = me.v.z = 0; me.face = Math.sin(this.menuT * 0.7) * 0.35 + 0.1 }
     me.walk += dt * (4 + sp * 1.75)
     me.recoil = Math.max(0, me.recoil - dt * 6)
@@ -976,7 +1282,7 @@ export class Game {
     r.u.uGlow.value = 1 + me.ult * 0.5 + (me.ult >= 1 ? Math.sin(this.fx.time * 9) * 0.4 : 0)
     r.root.position.copy(me.p)
     r.root.rotation.y = me.face
-    r.root.visible = !(me.safe > 0 && me.roll <= 0 && !me.leap && this.post.hurt > 0 && Math.sin(this.fx.time * 55) > 0.4)
+    r.root.visible = !(me.safe > 0 && me.roll <= 0 && !me.leap && me.rig.u.uFlash.value > 0.02 && Math.sin(this.fx.time * 55) > 0.4)
     const run = clamp(sp / 5, 0, 1), s = Math.sin(me.walk), b = r.body
     const cs = Math.cos(-me.face), sn = Math.sin(-me.face), lx = me.v.x * cs + me.v.z * sn, lz = -me.v.x * sn + me.v.z * cs
     b.position.y = Math.abs(s) * 0.13 * run + Math.sin(this.fx.time * 2.4) * 0.03
@@ -1009,19 +1315,22 @@ export class Game {
     }
   }
 
+  /** 땅에서 솟아오르는 모습 */
+  private riseFoe(e: Enemy, dt: number) {
+    const r = e.rig, me = this.near(e.p.x, e.p.z)
+    e.rise -= dt
+    const t = clamp(1 - e.rise / 0.6, 0, 1), k = 1 - (1 - t) ** 3
+    r.root.visible = e.rise < 0.6
+    r.root.position.set(e.p.x, -e.rig.h * (1 - k), e.p.z)
+    r.root.scale.setScalar(e.scale)
+    e.face = r.root.rotation.y = Math.atan2(me.p.x - e.p.x, me.p.z - e.p.z)
+    if (e.rise < 0.6 && Math.random() < dt * 30) this.fx.smoke(e.p.x, 0.1, e.p.z, 1, e.r, [0.3, 0.22, 0.32], 1)
+    if (e.kind === 'boss') this.shake(dt * 1.2)
+  }
+
   private updateFoe(e: Enemy, dt: number) {
-    const r = e.rig, me = this.me
-    if (e.rise > 0) {
-      e.rise -= dt
-      const t = clamp(1 - e.rise / 0.6, 0, 1), k = 1 - (1 - t) ** 3
-      r.root.visible = e.rise < 0.6
-      r.root.position.set(e.p.x, -e.rig.h * (1 - k), e.p.z)
-      r.root.scale.setScalar(e.scale)
-      e.face = r.root.rotation.y = Math.atan2(me.p.x - e.p.x, me.p.z - e.p.z)
-      if (e.rise < 0.6 && Math.random() < dt * 30) this.fx.smoke(e.p.x, 0.1, e.p.z, 1, e.r, [0.3, 0.22, 0.32], 1)
-      if (e.kind === 'boss') this.shake(dt * 1.2)
-      return
-    }
+    const r = e.rig
+    if (e.rise > 0) { this.quiet(() => this.riseFoe(e, dt)); return }
     // 맞은 적만 잠깐 멈추는 개별 역경직
     if (e.lastHit > 0) { e.lastHit -= dt; dt *= 0.1 }
     if (e.burn > 0) {
@@ -1045,9 +1354,13 @@ export class Game {
     e.p.x += e.v.x * dt
     e.p.z += e.v.z * dt
     const hit = this.world.collide(e.p, e.r)
-    if (hit && e.act?.k === 'dash') { this.smash(hit, 600); e.act = null; e.cd = 2.6; e.stun = 1; this.shake(0.15); this.snd.play('slam'); this.fx.smoke(e.p.x, 0.6, e.p.z, 5, 1, [0.35, 0.3, 0.3]) }
+    if (hit && e.act?.k === 'dash') { this.smash(hit, 600); e.act = null; e.cd = 2.6; e.stun = 1; this.shake(0.15); this.sfx('slam'); this.fx.smoke(e.p.x, 0.6, e.p.z, 5, 1, [0.35, 0.3, 0.3]) }
 
-    // 자세
+    this.quiet(() => this.poseFoe(e, dt))
+  }
+
+  private poseFoe(e: Enemy, dt: number) {
+    const r = e.rig
     e.flash = Math.max(0, e.flash - dt * 9)
     e.squash *= Math.exp(-10 * dt)
     e.lean.x *= Math.exp(-9 * dt)
@@ -1083,7 +1396,7 @@ export class Game {
 
   /** 적끼리, 적과 주인공이 겹치지 않게 밀어냅니다. */
   private separate() {
-    const f = this.foes, me = this.me
+    const f = this.foes
     for (let i = 0; i < f.length; i++) {
       const a = f[i]
       if (a.dead || a.rise > 0) continue
@@ -1096,52 +1409,62 @@ export class Game {
         a.p.x -= dx * k * mb; a.p.z -= dz * k * mb
         b.p.x += dx * k * ma; b.p.z += dz * k * ma
       }
-      if (me.leap || me.roll > 0) continue
+      for (const me of this.players) {
+      if (me.leap || me.roll > 0 || me.hp <= 0) continue
       const dx = me.p.x - a.p.x, dz = me.p.z - a.p.z, d = Math.hypot(dx, dz) || 0.01, o = a.r + 0.45 - d
       if (o > 0) { const k = (o * 0.4) / d; me.p.x += dx * k; me.p.z += dz * k }
+      }
     }
   }
 
   private updateShots(dt: number) {
-    const me = this.me
-    for (const s of this.shots) {
-      s.life -= dt
-      s.x += s.vx * dt
-      s.z += s.vz * dt
-      s.mesh.position.set(s.x, s.y, s.z)
-      s.puff -= dt
-      const c = ELEM[s.elem]
-      if (s.puff <= 0) {
-        s.puff = 0.022
-        if (s.elem === 'ice') this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.3, 0.3), rand(-0.5, 0.5), c.mid, { life: 0.3, size: s.heavy ? 0.9 : 0.55, grow: -0.4 })
-        else if (s.foe) this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.2, 0.6), rand(-0.5, 0.5), c.mid, { life: 0.35, size: 1, grow: -0.7, kind: Math.random() < 0.5 ? FIRE : GLOW })
-        else this.fx.p(s.x, s.y, s.z, s.vx * 0.15, rand(0, 1), s.vz * 0.15, c.mid, { life: 0.22, size: 0.55, grow: 0.25, kind: FIRE, add: 0.6 })
-      }
-      for (const o of this.world.obstacles) {
-        if (!o.on || Math.hypot(o.x - s.x, o.z - s.z) > o.r + s.r * 0.6) continue
-        if (!s.foe) this.smash(o, s.dmg)
-        if (o.kind !== 'crystal') { s.life = 0; this.fx.sparks(s.x, s.y, s.z, -s.vx * 0.03, -s.vz * 0.03, 5, c.hot, 7); this.fx.debris(s.x, s.y, s.z, 1, [0xa79a9c], -s.vx * 0.03, -s.vz * 0.03, 4, 0.14) }
-      }
-      if (s.life <= 0) continue
-      if (s.foe) {
-        if (Math.hypot(me.p.x - s.x, me.p.z - s.z) < s.r + 0.45 && me.roll <= 0 && !me.leap) { this.hitMe(s.dmg, s.x - s.vx, s.z - s.vz); this.fx.impact(s.x, s.y, s.z, 0, 0, 'void', false); s.life = 0 }
-        continue
-      }
-      const v = Math.hypot(s.vx, s.vz)
-      for (const e of this.foes) {
-        if (e.dead || e.rise > 0.6 || s.hit.has(e.id) || Math.hypot(e.p.x - s.x, e.p.z - s.z) > e.r + s.r) continue
-        s.hit.add(e.id)
-        this.hurt(e, s.dmg, { dx: s.vx / v, dz: s.vz / v, kb: s.elem === 'fire' ? 2.6 : 6, elem: s.elem, heavy: s.heavy })
-        if (s.pierce-- <= 0) { s.life = 0; break }
-      }
+    for (const s of this.shots) this.as(s.owner ?? this.local, () => this.flyShot(s, dt))
+    this.shots = this.shots.filter((s) => { if (s.life > 0 && Math.hypot(s.x, s.z) < ARENA + 6) return true; this.scene.remove(s.mesh); this.emit('x', s.id); return false })
+  }
+
+  private flyShot(s: Shot, dt: number) {
+    s.life -= dt
+    s.x += s.vx * dt
+    s.z += s.vz * dt
+    s.mesh.position.set(s.x, s.y, s.z)
+    s.puff -= dt
+    const c = ELEM[s.elem]
+    if (s.puff <= 0) {
+      s.puff = 0.022
+      if (s.elem === 'ice') this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.3, 0.3), rand(-0.5, 0.5), c.mid, { life: 0.3, size: s.heavy ? 0.9 : 0.55, grow: -0.4 })
+      else if (s.foe) this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.2, 0.6), rand(-0.5, 0.5), c.mid, { life: 0.35, size: 1, grow: -0.7, kind: Math.random() < 0.5 ? FIRE : GLOW })
+      else this.fx.p(s.x, s.y, s.z, s.vx * 0.15, rand(0, 1), s.vz * 0.15, c.mid, { life: 0.22, size: 0.55, grow: 0.25, kind: FIRE, add: 0.6 })
     }
-    this.shots = this.shots.filter((s) => { if (s.life > 0 && Math.hypot(s.x, s.z) < ARENA + 6) return true; this.scene.remove(s.mesh); return false })
+    if (this.mode === 'guest') return
+    for (const o of this.world.obstacles) {
+      if (!o.on || Math.hypot(o.x - s.x, o.z - s.z) > o.r + s.r * 0.6) continue
+      if (!s.foe) this.smash(o, s.dmg)
+      if (o.kind !== 'crystal') { s.life = 0; this.fx.sparks(s.x, s.y, s.z, -s.vx * 0.03, -s.vz * 0.03, 5, c.hot, 7); this.fx.debris(s.x, s.y, s.z, 1, [0xa79a9c], -s.vx * 0.03, -s.vz * 0.03, 4, 0.14) }
+    }
+    if (s.life <= 0) return
+    if (s.foe) {
+      for (const p of this.players) {
+        if (s.life <= 0 || p.hp <= 0 || Math.hypot(p.p.x - s.x, p.p.z - s.z) >= s.r + 0.45 || p.roll > 0 || p.leap) continue
+        this.as(p, () => this.hitMe(s.dmg, s.x - s.vx, s.z - s.vz))
+        this.fx.impact(s.x, s.y, s.z, 0, 0, 'void', false)
+        s.life = 0
+      }
+      return
+    }
+    const v = Math.hypot(s.vx, s.vz)
+    for (const e of this.foes) {
+      if (e.dead || e.rise > 0.6 || s.hit.has(e.id) || Math.hypot(e.p.x - s.x, e.p.z - s.z) > e.r + s.r) continue
+      s.hit.add(e.id)
+      this.hurt(e, s.dmg, { dx: s.vx / v, dz: s.vz / v, kb: s.elem === 'fire' ? 2.6 : 6, elem: s.elem, heavy: s.heavy })
+      if (s.pierce-- <= 0) { s.life = 0; break }
+    }
   }
 
   private updateMotes(dt: number) {
-    const me = this.me, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), c = new THREE.Color()
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), c = new THREE.Color()
     this.motes = this.motes.filter((m) => {
       m.t += dt
+      const me = this.near(m.x, m.z), real = this.mode !== 'guest'
       const dx = me.p.x - m.x, dz = me.p.z - m.z, d = Math.hypot(dx, dz)
       if (m.t > 0.45 && me.hp > 0 && (d < 5 || !this.foes.length || m.t > 6)) {
         const k = damp(9, dt), s = 11 + m.t * 7
@@ -1152,9 +1475,9 @@ export class Game {
       m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt
       if (m.y < 0.28) { m.y = 0.28; m.vy = Math.abs(m.vy) * 0.4 }
       if (d < 0.9 && m.t > 0.35) {
-        this.snd.play('pick')
+        this.sfx('pick')
         this.fx.p(m.x, m.y, m.z, 0, 1, 0, m.heal ? [0.8, 3, 1] : [1, 2.5, 2.6], { life: 0.2, size: 1.1 })
-        if (m.heal) { this.heal(me.max * 0.16); this.num(me.p.x, 2.5, me.p.z, '회복', '#86f09a', 23) } else { this.score += 2; this.charge(0.006 * this.mods.ult) }
+        if (m.heal) { if (real) this.as(me, () => this.heal(me.max * 0.16)); this.num(me.p.x, 2.5, me.p.z, '회복', '#86f09a', 23) } else if (real) { this.score += 2; for (const p of this.players) if (p.hp > 0) this.as(p, () => this.charge(0.006 * this.mods.ult)) }
         return false
       }
       return true
@@ -1169,18 +1492,19 @@ export class Game {
   }
 
   private updateOrbs(dt: number) {
-    const me = this.me, n = this.orbs.length
-    this.orbA += dt * 3.2
-    for (const [k, v] of this.orbCd) if (v <= dt) this.orbCd.delete(k); else this.orbCd.set(k, v - dt)
-    this.orbs.forEach((o, i) => {
+    const me = this.me, n = me.orbs.length
+    if (me === this.local) this.orbA += dt * 3.2
+    for (const [k, v] of me.orbCd) if (v <= dt) me.orbCd.delete(k); else me.orbCd.set(k, v - dt)
+    me.orbs.forEach((o, i) => {
       const a = this.orbA + (i / n) * 6.283
       o.visible = me.hp > 0
       o.position.set(me.p.x + Math.cos(a) * 2.5, 1 + Math.sin(a * 2) * 0.15, me.p.z + Math.sin(a) * 2.5)
-      if (this.state !== 'play') return
+      if (this.state !== 'play' || me.hp <= 0) return
       if (Math.random() < dt * 40) this.fx.p(o.position.x, o.position.y, o.position.z, 0, 0, 0, ELEM.ice.mid, { life: 0.28, size: 0.75, grow: -0.5 })
+      if (this.mode === 'guest') return
       for (const e of this.foes) {
-        if (e.dead || this.orbCd.has(e.id) || Math.hypot(e.p.x - o.position.x, e.p.z - o.position.z) > e.r + 0.4) continue
-        this.orbCd.set(e.id, 0.5)
+        if (e.dead || me.orbCd.has(e.id) || Math.hypot(e.p.x - o.position.x, e.p.z - o.position.z) > e.r + 0.4) continue
+        me.orbCd.set(e.id, 0.5)
         const dx = e.p.x - me.p.x, dz = e.p.z - me.p.z, d = Math.hypot(dx, dz) || 1
         this.hurt(e, 130, { dx: dx / d, dz: dz / d, kb: 6, elem: me.hero.elem })
       }
@@ -1188,7 +1512,7 @@ export class Game {
   }
 
   private camera(real: number, dt: number) {
-    const me = this.me, tall = clamp(1.35 / this.cam.aspect, 1, 1.75)
+    const me = this.local, tall = clamp(1.35 / this.cam.aspect, 1, 1.75)
     this.trauma = Math.max(0, this.trauma - real * 1.9)
     this.kick.multiplyScalar(Math.exp(-11 * real))
     this.zoom = Math.max(0, this.zoom - real * 1.6)
@@ -1205,15 +1529,179 @@ export class Game {
       this.focus.set(0, 0, 0)
       return
     }
-    const ax = Math.sin(me.face), az = Math.cos(me.face)
-    this.focus.x += (me.p.x + ax * 1.7 - this.focus.x) * damp(6, dt + real * 0.2)
-    this.focus.z += (me.p.z + az * 1.3 - this.focus.z) * damp(6, dt + real * 0.2)
-    const big = this.foes.some((e) => e.kind === 'boss') ? 1.14 : 1, h = 14.6 * tall * big, b = 13.2 * tall * big
+    const two = this.mode === 'duo', q = this.players[1] ?? me
+    // 쓰러지면 친구를 비춥니다.
+    const see = me.hp <= 0 && !two ? this.near(me.p.x, me.p.z) : me
+    const cx = two ? (me.p.x + q.p.x) / 2 : see.p.x, cz = two ? (me.p.z + q.p.z) / 2 : see.p.z, gap = two ? Math.hypot(me.p.x - q.p.x, me.p.z - q.p.z) : 0
+    this.spread += (1 + clamp(gap - 6, 0, 12) * 0.055 - this.spread) * damp(4, real)
+    const ax = two ? 0 : Math.sin(see.face), az = two ? 0 : Math.cos(see.face)
+    this.focus.x += (cx + ax * 1.7 - this.focus.x) * damp(6, dt + real * 0.2)
+    this.focus.z += (cz + az * 1.3 - this.focus.z) * damp(6, dt + real * 0.2)
+    const big = this.foes.some((e) => e.kind === 'boss') ? 1.14 : 1, h = 14.6 * tall * big * this.spread, b = 13.2 * tall * big * this.spread
     this.cam.position.set(this.focus.x + n(1) * s * 0.9 + this.kick.x, h + n(1.3) * s * 0.6, this.focus.z + b + n(0.8) * s * 0.9 + this.kick.z)
     this.cam.lookAt(this.focus.x + this.kick.x * 0.6, 0.4, this.focus.z + this.kick.z * 0.6)
     this.cam.rotateZ(n(0.7) * s * 0.03)
     this.cam.fov = 38 - Math.sin(this.zoom * Math.PI) * 4 - this.post.punch * 1.5
     this.cam.updateProjectionMatrix()
+  }
+
+  // ── 각자 기기로 함께하기 ───────────────────────
+  // 방장 기기가 전투를 계산합니다. 손님은 조작을 보내고, 받은 상태와 이펙트를 그립니다.
+
+  private broadcast(real: number) {
+    const l = this.link
+    if (!l) return
+    if (this.out.length) { l.send(['e', this.out]); this.out = [] }
+    if ((this.castT -= real) > 0) return
+    this.castT = 1 / 32
+    l.cast([this.seq++, STATES.indexOf(this.state), this.wave, this.leftN, this.combo, +this.endless, this.bossK,
+      this.players.map((p) => [p.p.x, p.p.y, p.p.z, p.v.x, p.v.z, p.face, p.hp, p.max, p.ult, p.leap ? p.leap.t : -1, p.roll, p.storm, p.recoil, p.swing, p.squash, p.rig.u.uFlash.value, p.rev, p.orbs.length, p.mods.speed, p.mods.dodge]),
+      this.foes.map((e) => [e.id, KINDS.indexOf(e.kind), e.p.x, e.p.z, e.v.x, e.v.z, e.face, e.hp / e.max, e.rise, Math.max(0, e.frozen), e.chill, e.flash, e.squash, e.lean.x, e.lean.z, Math.max(0, e.barT), e.scale, +e.rage,
+        e.act ? [ACTS.indexOf(e.act.k), e.act.t, e.act.len, e.act.dx, e.act.dz, +!!e.act.done] : 0])])
+  }
+
+  /** 친구 기기에서 온 상태 (방장: 조작, 손님: 전투 상황) */
+  onState(m: unknown[]) {
+    if (this.mode === 'host') {
+      const [n, mx, my, want, fire, d, u] = m as [number, number, number, number | null, number, number, number]
+      if (n <= this.seen) return
+      this.seen = n
+      const l = Math.max(1, Math.hypot(mx, my)), q = this.players.find((p) => p !== this.local)
+      this.remoteIn = { mx: mx / l, my: my / l, want, fire: !!fire }
+      if (!q) return
+      q.ctl = this.remoteIn
+      if (d > this.got.d) { this.got.d = d; this.as(q, () => this.dodge()) }
+      if (u > this.got.u) { this.got.u = u; this.as(q, () => this.ult()) }
+      return
+    }
+    if (this.mode !== 'guest') return
+    const [n, st, wave, left, combo, endless, boss, ps, fs] = m as [number, number, number, number, number, number, number | null, number[][], [...number[], number[] | 0][]]
+    if (n <= this.seen) return
+    this.seen = n
+    this.state = STATES[st]
+    this.wave = wave; this.leftN = left; this.endless = !!endless
+    if (combo !== this.combo) { this.combo = combo; this.hud.combo(combo) }
+    if (boss !== this.bossK) this.boss(boss)
+    ps.forEach((a, i) => {
+      const p = this.players[i]
+      if (!p) return
+      const own = p === this.local, fired = a[13] > 0.75 && p.swing < 0.6
+      Object.assign(p.net, { x: a[0], y: a[1], z: a[2], vx: a[3], vz: a[4], leap: a[9] })
+      if (!own) { p.face += angDiff(a[5], p.face) * 0.6; p.roll = a[10] }
+      if (own && a[6] <= 0) p.roll = 0
+      if (own && fired) this.input.flick = null
+      p.hp = a[6]; p.max = a[7]; p.ult = a[8]; p.storm = a[11]; p.recoil = a[12]; p.swing = a[13]; p.squash = a[14]; p.rev = a[16]
+      if (a[15] > p.rig.u.uFlash.value) { p.rig.u.uFlash.value = a[15]; p.rig.u.uFlashC.value.setRGB(2, 0.35, 0.3) }
+      p.leap = a[9] >= 0 ? { t: a[9], from: { x: 0, z: 0 }, to: { x: 0, z: 0 } } : null
+      p.mods.speed = a[18]; p.mods.dodge = a[19]
+      this.fitOrbs(p, a[17])
+    })
+    const live = new Set<number>()
+    for (const row of fs) {
+      const a = row as number[], act = row[18] as number[] | 0
+      live.add(a[0])
+      let e = this.foes.find((x) => x.id === a[0])
+      if (!e) {
+        const kind = KINDS[a[1]], rig = makeRig(kind)
+        rig.root.visible = false
+        this.scene.add(rig.root)
+        e = { id: a[0], kind, rig, p: new THREE.Vector3(a[2], 0, a[3]), v: { x: 0, z: 0 }, hp: 1, max: 1, r: FOES[kind].r, face: a[6], scale: a[16], rise: a[8], stun: 0, act: null, cd: 0, walk: rand(6), burn: 0, burnDps: 0, burnTick: 0, chill: 0, frozen: 0, shock: 0, flash: 0, squash: 0, lean: { x: 0, z: 0 }, dead: false, dmg: 0, pat: 0, rage: false, barT: 0, lastHit: 0, idle: 0, tx: a[2], tz: a[3] }
+        this.foes.push(e)
+      }
+      e.tx = a[2]; e.tz = a[3]; e.v.x = a[4]; e.v.z = a[5]; e.face += angDiff(a[6], e.face) * 0.6; e.hp = a[7]; e.rise = a[8]; e.frozen = a[9]; e.chill = a[10]
+      e.flash = a[11]; e.squash = a[12]; e.lean.x = a[13]; e.lean.z = a[14]; e.barT = a[15]
+      e.rig.u.uFlashC.value.setRGB(1.15, 1.08, 1)
+      if (a[17]) e.rig.u.uGlow.value = 1.9
+      e.act = act ? { k: ACTS[act[0]], t: act[1], len: act[2], dx: act[3], dz: act[4], done: !!act[5], x: 0, z: 0 } : null
+    }
+    this.foes = this.foes.filter((e) => { if (live.has(e.id)) return true; this.dispose(e); return false })
+  }
+
+  /** 순서대로 온 사건들 */
+  onMsg(m: unknown[]) {
+    if (m[0] === 'picked') { this.remotePick?.(String(m[1])); return }
+    if (m[0] !== 'e' || this.mode !== 'guest') return
+    for (const v of m[1] as unknown[][]) {
+      const a = v as [string, ...number[]]
+      switch (v[0]) {
+        case 'f': {
+          const k = String(v[1])
+          if (!TAPED.has(k) && k !== 'p') break
+          const h: unknown = Reflect.apply(Reflect.get(this.raw, k) as (...x: unknown[]) => unknown, this.raw, v[2] as unknown[])
+          if (v[3]) this.held.set(v[3] as number, h as GroundHandle)
+          break
+        }
+        case 'gs': this.held.get(a[1])?.set(a[2], a[3]); break
+        case 'ge': this.held.get(a[1])?.end(); this.held.delete(a[1]); break
+        case 'a': this.snd.play(v[1] as Sfx); break
+        case 'mood': this.snd.mood = a[1]; break
+        case 'punch': this.punch(a[1]); break
+        case 'sh': this.shake(a[1], a[2], a[3]); break
+        case 'ban': this.hud.banner(String(v[1]), String(v[2])); break
+        case 'n': this.num(a[1], a[2], a[3], String(v[4]), String(v[5]), a[6]); break
+        case 'm': this.mote(a[1], a[2], !!v[3]); break
+        case 's': this.shot(a[1], a[2], a[3], a[4], v[5] as ShotOpt, a[6]); break
+        case 'x': { const s = this.shots.find((q) => q.id === a[1]); if (s) s.life = 0; break }
+        case 'ob': { const o = this.world.obstacles[a[1]]; if (o) o.on = o.mesh.visible = false; break }
+        case 'regrow': this.world.regrow(); break
+        case 'pulse': this.world.pulse(a[1]); break
+        case 'hurt': this.post.hurt = 1; break
+        case 'pick': {
+          this.input.release()
+          const list = (v[1] as string[]).flatMap((id) => UPGRADES.filter((u) => u.id === id))
+          this.hud.choose(list, new Map(v[2] as [string, number][]), '룬을 하나 고르세요', (u) => { this.link?.send(['picked', u.id]); this.hud.wait(true) })
+          break
+        }
+        case 'go': this.hud.wait(false); break
+        case 'over': this.input.release(); for (const p of this.players) p.ring?.end(); this.hud.over(!!v[1], v[2] as Parameters<Hud['over']>[1]); break
+      }
+    }
+  }
+
+  private guest(dt: number, real: number) {
+    const me = this.local
+    if (this.state === 'play') {
+      this.sense()
+      me.dodgeCd -= dt
+      if (me.hp > 0 && !me.leap) {
+        if (me.ctl.want !== null) me.face += angDiff(me.ctl.want, me.face) * damp(me.ctl.fire ? 34 : 17, dt)
+        this.quiet(() => this.move(dt))
+      }
+    } else me.ctl = { mx: 0, my: 0, want: null, fire: false }
+    if ((this.castT -= real) <= 0) {
+      this.castT = 1 / 40
+      this.link?.cast([this.seq++, me.ctl.mx, me.ctl.my, me.ctl.want, +me.ctl.fire, this.press.d, this.press.u])
+    }
+    for (const p of this.players) {
+      const n = p.net, own = p === me && p.hp > 0 && n.leap < 0 && this.state === 'play'
+      n.x += n.vx * dt
+      n.z += n.vz * dt
+      const ex = n.x - p.p.x, ez = n.z - p.p.z
+      // 내 영웅은 먼저 움직이고 방장 쪽 위치로 천천히 맞춥니다. 크게 어긋나면 바로 옮깁니다.
+      const k = Math.hypot(ex, ez) > 3.5 ? 1 : damp(own ? 4 : 20, dt)
+      p.p.x += ex * k
+      p.p.z += ez * k
+      p.p.y += (n.y - p.p.y) * (n.leap < 0 ? 1 : damp(30, dt))
+      if (!own) { p.v.x = n.vx; p.v.z = n.vz }
+      this.as(p, () => { this.animateMe(dt); this.updateOrbs(dt) })
+    }
+    for (const e of this.foes) {
+      if (e.rise > 0) { this.riseFoe(e, dt); continue }
+      e.tx += e.v.x * dt
+      e.tz += e.v.z * dt
+      const k = damp(20, dt)
+      e.p.x += (e.tx - e.p.x) * k
+      e.p.z += (e.tz - e.p.z) * k
+      if (e.act) e.act.t += dt
+      this.poseFoe(e, dt)
+    }
+    this.updateShots(dt)
+    this.updateMotes(dt)
+    this.hp()
+    this.gauges()
+    this.hud.wave(this.wave, this.leftN, this.endless)
+    this.mates()
+    this.scenery(dt, real)
   }
 
   /** 피해 숫자와 체력바 */
@@ -1233,6 +1721,22 @@ export class Game {
       g.fillRect(x - bw / 2 - 2, y - 5, bw + 4, 9)
       g.fillStyle = e.frozen > 0 ? '#8fe2ff' : '#ff6a55'
       g.fillRect(x - bw / 2, y - 3, bw * f, 5)
+    }
+    if (this.players.length > 1) for (const p of this.players) {
+      const down = p.hp <= 0, [x, y] = at(p.p.x, down ? 1.5 : p.rig.h + 0.75 + p.p.y, p.p.z), bw = 58 * k
+      g.textAlign = 'center'
+      g.font = `${15 * k}px "Black Han Sans", sans-serif`
+      g.lineWidth = 4
+      g.strokeStyle = 'rgba(28,12,30,.92)'
+      const name = down ? '도와줘!' : this.mode === 'duo' ? `${this.players.indexOf(p) + 1}P` : p === this.local ? '나' : '친구'
+      g.strokeText(name, x, y - 9 * k)
+      g.fillStyle = p.hero.color
+      g.fillText(name, x, y - 9 * k)
+      g.fillStyle = 'rgba(20,10,26,.78)'
+      g.fillRect(x - bw / 2 - 2, y - 5, bw + 4, down ? 10 : 13)
+      g.fillStyle = down ? '#86f09a' : p.hp / p.max < 0.3 ? '#ff5340' : '#64d66f'
+      g.fillRect(x - bw / 2, y - 3, bw * (down ? p.rev : p.hp / p.max), 6)
+      if (!down) { g.fillStyle = p.hero.color; g.fillRect(x - bw / 2, y + 4, bw * p.ult, 3) }
     }
     g.textAlign = 'center'
     g.lineJoin = 'round'

@@ -6,6 +6,9 @@ export const ARENA = 20.5
 
 export type Obstacle = { x: number; z: number; r: number; kind: 'pillar' | 'rock' | 'crystal'; hp: number; mesh: THREE.Object3D; on: boolean; shake: number }
 
+/** 친구 기기에 같은 맵을 만들기 위한 장애물 정보 */
+export type Spot = [Obstacle['kind'], number, number, number, number, number, number]
+
 const SKY_TOP = new THREE.Color(0x2b2350), SKY_MID = new THREE.Color(0xb0567a), SKY_LOW = new THREE.Color(0xf0a070)
 
 /** 금 간 판석 바닥: 보로노이로 색과 노멀을 같이 굽습니다. */
@@ -235,20 +238,23 @@ export class World {
     this.reset()
   }
 
-  private add(kind: Obstacle['kind'], x: number, z: number, r: number, hp: number, s = 1) {
+  private add(kind: Obstacle['kind'], x: number, z: number, r: number, hp: number, s = 1, turn = rand(6.28)) {
     const geo = { pillar: this.pillarGeo, rock: this.rockGeo, crystal: this.crystalGeo }[kind]
     const mesh = new THREE.Mesh(geo, kind === 'crystal' ? this.glow : this.stone)
     mesh.position.set(x, 0, z)
-    mesh.rotation.y = rand(6.28)
+    mesh.rotation.y = turn
     mesh.scale.setScalar(s)
     mesh.castShadow = mesh.receiveShadow = true
     this.group.add(mesh)
     this.obstacles.push({ x, z, r, kind, hp, mesh, on: true, shake: 0 })
   }
 
-  reset() {
+  layout(): Spot[] { return this.obstacles.map((o) => [o.kind, o.x, o.z, o.r, Math.min(o.hp, 1e9), o.mesh.scale.x, o.mesh.rotation.y]) }
+
+  reset(layout?: Spot[]) {
     for (const o of this.obstacles) this.group.remove(o.mesh)
     this.obstacles = []
+    if (layout) { for (const a of layout) this.add(...a); return }
     const ring = (n: number, r: number, off: number, f: (x: number, z: number) => void) => {
       for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + off; f(Math.cos(a) * r, Math.sin(a) * r) }
     }

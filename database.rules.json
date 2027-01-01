@@ -2,6 +2,19 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "rooms": {
+      "$code": {
+        ".read": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/)",
+        ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && (!data.exists() || !newData.exists())",
+        ".validate": "newData.hasChild('offer')",
+        "offer": { ".validate": "newData.isString() && newData.val().length <= 12000" },
+        "answer": {
+          ".write": "$code.matches(/^[A-HJ-NP-Z2-9]{6}$/) && !data.exists() && data.parent().child('offer').exists()",
+          ".validate": "newData.isString() && newData.val().length <= 12000"
+        },
+        "$other": { ".validate": false }
+      }
+    },
     "families": {
       "$code": {
         ".read": "$code.matches(/^[A-HJ-NP-Z2-9]{20}$/)",

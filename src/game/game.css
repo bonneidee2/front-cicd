@@ -16,6 +16,11 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .main { background: var(--hot); color: #2a0f0a; font-size: 26px; min-height: 60px; padding: 8px 34px; }
 .main:hover { background: #ff8a55; }
 .main:active { transform: translateY(2px) scale(.98); }
+#go { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; }
+#go .main { padding-inline: 8px; }
+#two, .alt { background: var(--paper); color: var(--ink); text-shadow: none; }
+#two:hover, .alt:hover { background: #fff; }
+.main:disabled { background: #8a7480; cursor: default; }
 .link { text-decoration: underline; text-underline-offset: 4px; font: 600 16px 'IBM Plex Sans KR', sans-serif; }
 
 #menu { position: fixed; inset: 0 0 0 auto; width: min(480px, 46vw); display: flex; flex-direction: column; justify-content: safe center; gap: 14px; overflow-y: auto; touch-action: pan-y; padding: max(18px, env(safe-area-inset-top)) max(34px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) 26px; text-shadow: 0 1px 8px #2a1526; background: linear-gradient(90deg, transparent, rgb(42 21 38 / .78) 22%); }
@@ -47,6 +52,21 @@ body.touch .pc, body:not(.touch) .tc { display: none; }
 #hpText { position: absolute; inset: 0; display: grid; place-items: center; font: 400 17px 'Black Han Sans', sans-serif; text-shadow: 0 1px 3px #000; }
 #wave { margin-left: auto; text-align: right; line-height: 1.2; text-shadow: 0 1px 6px #1b0d1c; }
 #wave b { display: block; font-size: 22px; }
+#mate { width: min(170px, 22vw); font-size: 14px; line-height: 1.3; text-shadow: 0 1px 4px #000; }
+#mate div { height: 9px; padding: 2px; background: rgb(42 21 38 / .85); }
+#mate div + div { height: 7px; }
+#mate i { display: block; height: 100%; background: #64d66f; transform-origin: left; }
+#mateUlt { background: #ffd84a !important; }
+#mate.down span { color: #ff8a7a; }
+#wait { position: fixed; inset: auto 0 18% 0; text-align: center; font-size: 20px; font-weight: 600; text-shadow: 0 2px 8px #1b0d1c; pointer-events: none; }
+#duo > div, #duo > form { display: grid; gap: 12px; justify-items: stretch; width: min(460px, 100%); }
+#duo { background: rgb(42 21 38 / .93); }
+#heroes2 { display: flex; gap: 8px; }
+#heroes2 button { flex: 1; font-size: 22px; min-height: 56px; background: #1d0e1b; color: var(--c); clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+#heroes2 button[aria-pressed='true'] { background: var(--c); color: var(--ink); }
+#code { font: 400 clamp(48px, 13vw, 78px)/1.1 'Black Han Sans', sans-serif; letter-spacing: .08em; color: #ffd84a; user-select: text; -webkit-user-select: text; }
+#codeIn { font: 400 32px 'Black Han Sans', sans-serif; text-align: center; text-transform: uppercase; padding: 10px; border: 3px solid var(--paper); background: #1d0e1b; color: #fff; border-radius: 0; user-select: text; -webkit-user-select: text; }
+#netMsg { min-height: 1.5em; color: #ffd84a; font-weight: 600; }
 #pauseBtn { width: 44px; height: 44px; padding: 0; background: linear-gradient(var(--paper) 0 0) 15px 50% / 5px 18px no-repeat, linear-gradient(var(--paper) 0 0) 25px 50% / 5px 18px no-repeat rgb(42 21 38 / .8); }
 #boss { position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 54px); left: 50%; width: min(620px, 82vw); transform: translateX(-50%); text-align: center; }
 #boss b { font-size: 24px; text-shadow: 0 2px 8px #1b0d1c; }
@@ -116,7 +136,7 @@ body.touch .stick { display: block; }
   #menu { gap: 7px; justify-content: flex-start; }
   #menu h1 { font-size: 40px; }
   #hName, #hRole, #menu .keys { display: none; }
-  #start { position: sticky; bottom: 0; z-index: 1; }
+  #go { position: sticky; bottom: 0; z-index: 1; }
   #menu h2 { font-size: 26px; }
   #heroes button { min-height: 44px; }
   .main { min-height: 48px; font-size: 22px; }

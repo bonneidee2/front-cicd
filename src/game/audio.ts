@@ -1,5 +1,5 @@
 // 음원 파일 없이 모두 Web Audio로 합성합니다. 음악도 이 게임용으로 새로 만든 루프입니다.
-type Sfx = 'hit' | 'heavy' | 'kill' | 'boom' | 'fire' | 'ice' | 'zap' | 'thunder' | 'freeze' | 'dodge' | 'hurt' | 'pick' | 'wave' | 'warn' | 'ready' | 'ui' | 'win' | 'lose' | 'slam'
+export type Sfx = 'hit' | 'heavy' | 'kill' | 'boom' | 'fire' | 'ice' | 'zap' | 'thunder' | 'freeze' | 'dodge' | 'hurt' | 'pick' | 'wave' | 'warn' | 'ready' | 'ui' | 'win' | 'lose' | 'slam'
 
 export class Sound {
   muted = false
