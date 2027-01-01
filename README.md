@@ -7,6 +7,15 @@ Vite + React + TypeScript 프로젝트에 GitHub Actions CI/CD를 연습하는 �
 - CI (`.github/workflows/ci.yml`): PR을 열거나 PR 브랜치에 push할 때 `lint`와 `build`를 실행합니다 (Actions 탭에서 수동 실행도 가능)
 - CD (`.github/workflows/deploy.yml`): main에 push하면 빌드해서 GitHub Pages에 배포합니다
 
+## 우리 약속판 (`/planner/`)
+
+아이와 어른이 계획을 같이 세우고, 실천 여부는 아이가 직접 확인하는 앱입니다. 홈 화면에 추가하면 앱처럼 열리고 오프라인에서도 동작합니다.
+
+- 주소(main 배포 후): https://bonneidee2.github.io/front-cicd/planner/
+- 둘 다 약속 도장을 찍어야 오늘 할 일이 열리고, 계획을 바꾸면 도장을 다시 찍습니다.
+- 계획과 기록은 그 기기의 브라우저(localStorage)에만 저장됩니다. 기기끼리 동기화되지 않습니다.
+- 코드: `planner/index.html`, `src/planner/`, `public/planner/` (매니페스트, 아이콘, 서비스 워커)
+
 ## 로컬 실행
 
 ```bash
