@@ -1,7 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { DAY_NAMES, WEEK, dateKey, loadPlan, savePlan, weekOf, type Plan, type Task } from './store.ts'
+import Family from './Family.tsx'
+import {
+  DAY_NAMES, WEEK, dateKey, newId, removeTask, saveTask, toPlan, weekOf, type Changes, type Plan, type Task, type Who,
+} from './store.ts'
+import { takeInvite, useBoard } from './sync.ts'
 
-type Tab = 'today' | 'plan' | 'week'
+type Tab = 'today' | 'plan' | 'week' | 'family'
+
+const invite = takeInvite()
 
 const IDEAS = [
   { icon: '📚', title: '책 읽기' },
@@ -29,24 +35,29 @@ function useToday() {
 }
 
 export default function Planner() {
-  const [plan, setPlan] = useState(loadPlan)
-  const [saved, setSaved] = useState(true)
+  const sync = useBoard()
+  const plan = toPlan(sync.board)
+  const who = sync.link?.who ?? null
   const today = useToday()
   const promised = plan.tasks.length > 0 && plan.stamps.child && plan.stamps.adult
-  const [tab, setTab] = useState<Tab>(promised ? 'today' : 'plan')
-
-  const update = (next: Plan) => {
-    setPlan(next)
-    setSaved(savePlan(next))
-  }
+  const [tab, setTab] = useState<Tab>(
+    sync.canSync && invite && !sync.link ? 'family' : promised ? 'today' : 'plan',
+  )
 
   return (
     <div className="board">
       <header>
-        <p className="date">
-          {today.getMonth() + 1}월 {today.getDate()}일 {DAY_NAMES[today.getDay()]}요일
-        </p>
-        <h1>{plan.childName ? `${plan.childName}의 약속판` : '우리 약속판'}</h1>
+        <div>
+          <p className="date">
+            {today.getMonth() + 1}월 {today.getDate()}일 {DAY_NAMES[today.getDay()]}요일
+          </p>
+          <h1>{plan.childName ? `${plan.childName}의 약속판` : '우리 약속판'}</h1>
+        </div>
+        {sync.canSync && (
+          <button type="button" aria-current={tab === 'family' ? 'page' : undefined} onClick={() => setTab('family')}>
+            {!sync.link ? '기기 연결' : sync.waiting ? '연결 기다리는 중' : '연결됨'}
+          </button>
+        )}
       </header>
       <nav aria-label="화면">
         {([['today', '오늘'], ['plan', '같이 계획'], ['week', '이번 주']] as const).map(([id, label]) => (
@@ -56,26 +67,31 @@ export default function Planner() {
         ))}
       </nav>
       <main>
-        {!saved && (
+        {!sync.saved && (
           <p className="warning" role="alert">
             이 브라우저에 저장할 수 없어요. 사생활 보호 모드를 끄고 다시 열어 주세요.
           </p>
         )}
         {tab === 'today' && (
-          <Today plan={plan} today={today} promised={promised} update={update} openPlan={() => setTab('plan')} />
+          <Today plan={plan} today={today} promised={promised} who={who} change={sync.change} openPlan={() => setTab('plan')} />
         )}
-        {tab === 'plan' && <Together plan={plan} promised={promised} update={update} start={() => setTab('today')} />}
+        {tab === 'plan' && <Together plan={plan} promised={promised} who={who} change={sync.change} start={() => setTab('today')} />}
         {tab === 'week' && <Week plan={plan} today={today} />}
+        {tab === 'family' && (
+          <Family sync={sync} invite={invite} hasPlan={plan.tasks.length > 0}
+            finish={() => setTab('today')} />
+        )}
       </main>
     </div>
   )
 }
 
-function Today({ plan, today, promised, update, openPlan }: {
+function Today({ plan, today, promised, who, change, openPlan }: {
   plan: Plan
   today: Date
   promised: boolean
-  update: (plan: Plan) => void
+  who: Who | null
+  change: (changes: Changes) => void
   openPlan: () => void
 }) {
   if (!promised) {
@@ -102,16 +118,14 @@ function Today({ plan, today, promised, update, openPlan }: {
     )
   }
 
-  const toggle = (id: string) =>
-    update({
-      ...plan,
-      done: { ...plan.done, [key]: done.includes(id) ? done.filter((d) => d !== id) : [...done, id] },
-    })
+  const toggle = (id: string) => change({ [`done/${key}/${id}`]: done.includes(id) ? null : true })
+  const watching = who === 'adult'
+  const complete = count === tasks.length
 
   return (
     <section>
       <div className="heading">
-        <h2>{count === tasks.length ? '오늘 약속을 다 지켰어요!' : '다 했으면 눌러서 도장 쾅!'}</h2>
+        <h2>{complete ? '오늘 약속을 다 지켰어요!' : watching ? '아이가 확인하고 있어요' : '다 했으면 눌러서 도장 쾅!'}</h2>
         <p className="count" aria-live="polite">{tasks.length}개 중 {count}개</p>
       </div>
       <ul className="today">
@@ -119,7 +133,7 @@ function Today({ plan, today, promised, update, openPlan }: {
           const checked = done.includes(task.id)
           return (
             <li key={task.id}>
-              <button type="button" aria-pressed={checked} onClick={() => toggle(task.id)}>
+              <button type="button" aria-pressed={checked} disabled={watching} onClick={() => toggle(task.id)}>
                 <span className="icon" aria-hidden="true">{task.icon}</span>
                 <span className="title">{task.title}</span>
                 <span className={checked ? 'seal on' : 'seal'} aria-hidden="true">{checked ? '했어요' : ''}</span>
@@ -128,23 +142,25 @@ function Today({ plan, today, promised, update, openPlan }: {
           )
         })}
       </ul>
-      {count > 0 && <p className="hint">잘못 눌렀으면 한 번 더 눌러요.</p>}
+      {watching
+        ? <p className="hint">도장은 아이 기기에서만 찍을 수 있어요.</p>
+        : count > 0 && <p className="hint">잘못 눌렀으면 한 번 더 눌러요.</p>}
     </section>
   )
 }
 
 const blank = { icon: '⭐', title: '', days: WEEK }
 
-function Together({ plan, promised, update, start }: {
+function Together({ plan, promised, who, change, start }: {
   plan: Plan
   promised: boolean
-  update: (plan: Plan) => void
+  who: Who | null
+  change: (changes: Changes) => void
   start: () => void
 }) {
   const [draft, setDraft] = useState<Omit<Task, 'id'>>(blank)
   const [editing, setEditing] = useState<string | null>(null)
 
-  const changeTasks = (tasks: Task[]) => update({ ...plan, tasks, stamps: { child: false, adult: false } })
   const reset = () => {
     setDraft(blank)
     setEditing(null)
@@ -154,18 +170,13 @@ function Together({ plan, promised, update, start }: {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!ready) return
-    const task = { ...draft, title: draft.title.trim() }
-    changeTasks(
-      editing
-        ? plan.tasks.map((t) => (t.id === editing ? { ...task, id: t.id } : t))
-        : [...plan.tasks, { ...task, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` }],
-    )
+    change(saveTask({ ...draft, title: draft.title.trim(), id: editing ?? newId() }))
     reset()
   }
 
   const remove = (task: Task) => {
     if (!window.confirm(`'${task.title}'을(를) 계획에서 뺄까요?`)) return
-    changeTasks(plan.tasks.filter((t) => t.id !== task.id))
+    change(removeTask(task.id))
     if (editing === task.id) reset()
   }
 
@@ -175,8 +186,7 @@ function Together({ plan, promised, update, start }: {
       days: draft.days.includes(day) ? draft.days.filter((d) => d !== day) : [...draft.days, day],
     })
 
-  const stamp = (who: 'child' | 'adult') =>
-    update({ ...plan, stamps: { ...plan.stamps, [who]: !plan.stamps[who] } })
+  const stamp = (by: Who) => change({ [`stamps/${by}`]: plan.stamps[by] ? null : plan.rev })
 
   return (
     <div className="together">
@@ -187,7 +197,7 @@ function Together({ plan, promised, update, start }: {
             value={plan.childName}
             maxLength={10}
             placeholder="이름이나 별명"
-            onChange={(e) => update({ ...plan, childName: e.target.value })}
+            onChange={(e) => change({ childName: e.target.value })}
           />
         </label>
 
@@ -262,16 +272,17 @@ function Together({ plan, promised, update, start }: {
             <div className="promise">
               <h3>{promised ? '약속했어요!' : '둘 다 좋으면 도장을 찍어요'}</h3>
               <div className="stamps">
-                {([['child', plan.childName || '아이'], ['adult', '어른']] as const).map(([who, label]) => (
-                  <button key={who} type="button" aria-pressed={plan.stamps[who]} aria-label={`${label} 도장`} onClick={() => stamp(who)}>
-                    <span className={plan.stamps[who] ? 'seal on' : 'seal'} aria-hidden="true">{plan.stamps[who] ? '약속' : ''}</span>
+                {([['child', plan.childName || '아이'], ['adult', '어른']] as const).map(([by, label]) => (
+                  <button key={by} type="button" aria-pressed={plan.stamps[by]} aria-label={`${label} 도장`}
+                    disabled={who !== null && who !== by} onClick={() => stamp(by)}>
+                    <span className={plan.stamps[by] ? 'seal on' : 'seal'} aria-hidden="true">{plan.stamps[by] ? '약속' : ''}</span>
                     {label}
                   </button>
                 ))}
               </div>
               {promised
                 ? <button type="button" className="primary" onClick={start}>오늘 할 일 보기</button>
-                : <p className="hint">할 일을 바꾸면 도장을 다시 찍어요.</p>}
+                : <p className="hint">할 일을 바꾸면 도장을 다시 찍어요.{who && ' 각자 자기 기기에서 찍어요.'}</p>}
             </div>
           </>
         )}

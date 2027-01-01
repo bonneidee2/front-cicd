@@ -13,8 +13,17 @@ Vite + React + TypeScript 프로젝트에 GitHub Actions CI/CD를 연습하는 �
 
 - 주소(main 배포 후): https://bonneidee2.github.io/front-cicd/planner/
 - 둘 다 약속 도장을 찍어야 오늘 할 일이 열리고, 계획을 바꾸면 도장을 다시 찍습니다.
-- 계획과 기록은 그 기기의 브라우저(localStorage)에만 저장됩니다. 기기끼리 동기화되지 않습니다.
+- 기본은 그 기기의 브라우저(localStorage)에만 저장합니다. Firebase 주소를 넣으면 가족 코드로 여러 기기를 연결할 수 있습니다.
+- 연결하면 아이 기기만 할 일을 확인할 수 있고, 어른 기기는 보기만 합니다. 약속 도장은 각자 자기 기기에서 찍습니다.
 - 코드: `planner/index.html`, `src/planner/`, `public/planner/` (매니페스트, 아이콘, 서비스 워커)
+
+### 기기 연결 켜기 (Firebase Realtime Database)
+
+1. Firebase 콘솔에서 프로젝트를 만들고 Realtime Database를 **잠금 모드**로 만듭니다.
+2. 규칙 탭에 `database.rules.json` 내용을 그대로 붙여 넣고 게시합니다.
+3. 데이터베이스 주소를 `src/planner/config.ts`의 `DATABASE_URL`에 넣습니다. 비어 있으면 연결 메뉴가 숨겨집니다.
+
+로그인 대신 추측할 수 없는 20자리 가족 코드로 접근합니다. 코드를 아는 사람은 그 가족의 계획을 읽고 고칠 수 있습니다. 아이/어른 구분은 화면에서만 적용되며 서버가 강제하지 않습니다.
 
 ## 로컬 실행
 
