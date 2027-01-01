@@ -7,8 +7,10 @@ export const PARENTS = ['mom', 'dad'] as const
 export type Place = 'academy' | 'school'
 export const PLACES: Record<Place, string> = { academy: '학원', school: '학교' }
 
+/** 체크할 내용, 교재 이름, 선생님 안내 */
+export type ItemKind = 'check' | 'heading' | 'tip'
 /** doneOn은 아이가 체크한 날짜(YYYY-MM-DD)입니다. */
-export type HomeworkItem = { id: string; text: string; doneOn?: string }
+export type HomeworkItem = { id: string; kind: ItemKind; text: string; doneOn?: string }
 export type Homework = { id: string; place: Place; subject: string; due: string; items: HomeworkItem[] }
 
 /** 서버에 저장되는 모양 그대로입니다. 비어 있는 가지는 서버에서 사라지므로 모두 선택 항목입니다. */
@@ -70,6 +72,12 @@ export function applyChanges(board: Board, changes: Changes): Board {
   ) as Board
 }
 
+// 교재 이름과 안내도 순서를 지키도록 내용과 한 목록에 두고, 종류는 id 끝에 적습니다.
+const KIND_ENDINGS: Record<ItemKind, string> = { check: '', heading: '-heading', tip: '-tip' }
+const kindOf = (id: string): ItemKind =>
+  id.endsWith(KIND_ENDINGS.heading) ? 'heading' : id.endsWith(KIND_ENDINGS.tip) ? 'tip' : 'check'
+export const newItem = (kind: ItemKind, text = ''): HomeworkItem => ({ id: newId() + KIND_ENDINGS[kind], kind, text })
+
 export function toPlan(board: Board): Plan {
   const rev = board.rev ?? ''
   const child = rev !== '' && board.stamps?.child === rev
@@ -92,7 +100,7 @@ export function toPlan(board: Board): Plan {
         id, place, subject, due,
         items: Object.entries(items)
           .sort(([a], [b]) => (a < b ? -1 : 1))
-          .map(([item, text]) => ({ id: item, text, doneOn: board.homeworkDone?.[id]?.[item] })),
+          .map(([item, text]) => ({ id: item, kind: kindOf(item), text, doneOn: board.homeworkDone?.[id]?.[item] })),
       }))
       .sort((a, b) => (a.due + a.id < b.due + b.id ? -1 : 1)),
   }
@@ -141,8 +149,10 @@ export function weekOf(date: Date): Date[] {
   return WEEK.map((_, i) => new Date(date.getFullYear(), date.getMonth(), monday + i))
 }
 
+export const checksOf = (homework: Homework) => homework.items.filter((item) => item.kind === 'check')
+
 /** 아직 체크하지 않은 내용 수 */
-export const left = (homework: Homework) => homework.items.filter((item) => !item.doneOn).length
+export const left = (homework: Homework) => checksOf(homework).filter((item) => !item.doneOn).length
 
 /** 남은 숙제는 마감이 지나도 계속 보이고, 다 한 숙제는 마감일이나 끝낸 날까지만 보입니다. */
 export function openHomework(plan: Plan, today: Date): Homework[] {

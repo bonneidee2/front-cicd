@@ -12,9 +12,9 @@
   word-break: keep-all;
 }
 * { box-sizing: border-box; }
-body, h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+body, h1, h2, h3, h4, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-h1, h2, h3 { font-weight: 400; line-height: 1.25; }
+h1, h2, h3, h4 { font-weight: 400; line-height: 1.25; }
 h2 { font-size: 1.5rem; }
 h3 { font-size: 1.25rem; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -106,8 +106,15 @@ form > .hint { margin: 0.75rem 0 0; }
 .split { margin-top: 1.5rem; }
 .subject { padding-inline: 0.8rem; }
 .items { display: grid; justify-items: start; }
-.items div { display: flex; gap: 0.4rem; width: 100%; }
-.items div input { flex: 1; min-width: 0; }
+.items div { display: flex; align-items: center; gap: 0.4rem; width: 100%; }
+.items textarea { flex: 1; min-width: 0; min-height: 48px; field-sizing: content; resize: none; }
+.items .heading:not(:first-of-type) { margin-top: 1rem; }
+.items .heading { flex-wrap: nowrap; margin-bottom: 0; }
+.items .heading textarea { border-color: var(--board); font-size: 1.2rem; }
+.items .tip textarea { background: transparent; }
+.homework li.heading { display: block; margin: 1rem 0 0; }
+.homework h4 { font-size: 1.15rem; color: var(--board); border-bottom: 2px solid var(--line); overflow-wrap: anywhere; }
+.homework li.tip { display: flex; gap: 0.5rem; margin-top: 0.5rem; padding: 0.5rem 0.75rem; border-radius: 12px; background: var(--page); font-size: 1rem; overflow-wrap: anywhere; }
 .items div button { flex: none; }
 
 .together { display: grid; gap: 2.5rem; }
