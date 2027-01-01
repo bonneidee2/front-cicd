@@ -59,7 +59,8 @@ function boot() {
     arm(a) {
       show('arm', !!a)
       if (!a) return
-      $('armN').textContent = `${a.name} ${'★'.repeat(a.lv)}`
+      $('armN').textContent = `${a.name} ${'★'.repeat(a.lv)}${a.plus ? ` +${a.plus}` : ''}`
+      $('armK').style.transform = `scaleX(${a.k})`
       $('armT').textContent = a.text
       $('arm').style.setProperty('--c', STARS[a.lv - 1].css)
     },

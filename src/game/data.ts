@@ -55,15 +55,21 @@ export const UPGRADES: Upgrade[] = [
 
 /** 적이 떨어뜨리는 무기. 별(1~4)이 많을수록 셉니다. stat은 더하고 빼는 값만 써서, 바꿀 때 그대로 되돌립니다. */
 export type WeaponId = 'hammer' | 'needle' | 'bell' | 'fan' | 'ladle' | 'sling'
-export type Weapon = { id: WeaponId; name: string; text: string; stat: (m: Mods, k: number) => void }
+export type Weapon = { id: WeaponId; name: string; text: string; wake: string; stat: (m: Mods, k: number) => void }
 export const WEAPONS: Weapon[] = [
-  { id: 'hammer', name: '쿵쿵 망치', text: '더 세게 때리고 멀리 밀어내요', stat: (m, k) => { m.dmg += 0.14 * k } },
-  { id: 'needle', name: '서리 바늘', text: '맞은 적이 점점 얼어붙어요', stat: (m, k) => { m.dmg += 0.05 * k } },
-  { id: 'bell', name: '천둥 방울', text: '때릴 때 가끔 벼락이 떨어져요', stat: (m, k) => { m.dmg += 0.04 * k } },
-  { id: 'fan', name: '바람 부채', text: '공격과 발걸음이 빨라져요', stat: (m, k) => { m.rate += 0.1 * k; m.speed += 0.025 * k } },
-  { id: 'ladle', name: '회복 국자', text: '적을 쓰러뜨리면 체력이 차요', stat: (m, k) => { m.dmg += 0.05 * k; m.leech += 0.6 * k } },
-  { id: 'sling', name: '별 새총', text: '치명타가 자주 터져요', stat: (m, k) => { m.crit += 0.06 * k; m.critMul += 0.1 * k } },
+  { id: 'hammer', name: '쿵쿵 망치', text: '더 세게 때리고 멀리 밀어내요', wake: '때리면 땅이 울려 둘레까지 때려요', stat: (m, k) => { m.dmg += 0.14 * k } },
+  { id: 'needle', name: '서리 바늘', text: '맞은 적이 점점 얼어붙어요', wake: '얼음 가시가 솟아 둘레를 얼려요', stat: (m, k) => { m.dmg += 0.05 * k } },
+  { id: 'bell', name: '천둥 방울', text: '때릴 때 가끔 벼락이 떨어져요', wake: '벼락이 다른 적에게도 떨어져요', stat: (m, k) => { m.dmg += 0.04 * k } },
+  { id: 'fan', name: '바람 부채', text: '공격과 발걸음이 빨라져요', wake: '공격할 때 바람 칼날이 날아가요', stat: (m, k) => { m.rate += 0.1 * k; m.speed += 0.025 * k } },
+  { id: 'ladle', name: '회복 국자', text: '적을 쓰러뜨리면 체력이 차요', wake: '새싹이 터지며 우리 편이 회복돼요', stat: (m, k) => { m.dmg += 0.05 * k; m.leech += 0.6 * k } },
+  { id: 'sling', name: '별 새총', text: '치명타가 자주 터져요', wake: '별똥별이 다른 적에게 날아가요', stat: (m, k) => { m.crit += 0.06 * k; m.critMul += 0.1 * k } },
 ]
+/** 강화: 남는 무기는 별 수에 따라 조각이 되고, 조각이 차면 +1. 강화는 무기를 바꿔도 이어집니다. */
+export const BITS = [0, 1, 2, 3, 5]
+export const plusCost = (plus: number) => 2 + plus
+export const PLUS_DMG = 0.05
+/** +3, +6, +9에서 각성 단계가 오릅니다. */
+export const wakeOf = (plus: number) => Math.min(3, Math.floor(plus / 3))
 export const STARS = [
   { name: '보통', css: '#f3ead8', glow: [0.5, 0.48, 0.42] },
   { name: '희귀', css: '#6fc3ff', glow: [0.15, 0.75, 1.9] },
@@ -84,8 +90,8 @@ export const FOES: Record<Foe, { hp: number; speed: number; r: number; dmg: numb
 export const LAST_WAVE = 10
 export const LEVELS = [
   { name: '쉬움', hp: 0.75, dmg: 0.6, speed: 0.9 },
-  { name: '보통', hp: 1.35, dmg: 1.42, speed: 1.08 },
-  { name: '어려움', hp: 2.05, dmg: 2.5, speed: 1.25 },
+  { name: '보통', hp: 1.45, dmg: 1.55, speed: 1.08 },
+  { name: '어려움', hp: 2.5, dmg: 3, speed: 1.25 },
 ]
 
 /** 웨이브에 나올 적을 순서대로 돌려줍니다. */

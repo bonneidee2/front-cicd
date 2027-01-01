@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Sfx, Sound } from './audio'
-import { baseMods, FOES, HEROES, LAST_WAVE, LEVELS, STARS, UPGRADES, waveFoes, WEAPONS, type Foe, type Hero, type Mods, type Upgrade, type Weapon } from './data'
+import { baseMods, BITS, FOES, HEROES, LAST_WAVE, LEVELS, PLUS_DMG, plusCost, STARS, UPGRADES, wakeOf, waveFoes, WEAPONS, type Foe, type Hero, type Mods, type Upgrade, type Weapon } from './data'
 import { ELEM, FIRE, FX, G, GLOW, SMOKE, PETALS, SPARK, type Elem, type GroundHandle } from './fx'
 import type { Input } from './input'
 import type { Link } from './net'
@@ -46,6 +46,10 @@ class Player {
   /** 주운 무기. 영웅 곁에 떠서 함께 싸웁니다. */
   arm: { w: Weapon; lv: number; rig: Rig } | null = null
   armCd = 0
+  /** 강화 단계와 모은 조각 */
+  plus = 0
+  bits = 0
+  wakeCd = 0
   /** 쓰러졌을 때 친구가 일으킨 정도 0~1 */
   rev = 0
   /** 손님 기기: 방장이 알려 준 위치 */
@@ -77,7 +81,7 @@ export type Hud = {
   dodge(k: number): void
   wave(n: number, left: number, endless: boolean): void
   combo(n: number): void
-  arm(a: { name: string; text: string; lv: number } | null): void
+  arm(a: { name: string; text: string; lv: number; plus: number; k: number } | null): void
   banner(title: string, sub: string): void
   boss(k: number | null): void
   choose(list: Upgrade[], taken: Map<string, number>, title: string, done: (u: Upgrade) => void): void
@@ -514,6 +518,7 @@ export class Game {
         if (e.chill >= 1) this.freeze(e, big ? 0.6 : 1.3)
       }
       if (arm?.w.id === 'bell' && me.armCd <= 0 && Math.random() < 0.16 + arm.lv * 0.06) { me.armCd = 0.5; this.ringBolt(e.p.x, e.p.z, 110 + arm.lv * 70) }
+      if (arm && me.plus >= 3 && me.wakeCd <= 0) this.wake(e, wakeOf(me.plus))
       if (o.elem === 'ice' && e.frozen <= 0) {
         e.chill += (heavy ? 0.5 : 0.34) * m.elem * (big ? 0.35 : 1)
         if (e.chill >= 1) this.freeze(e, big ? 0.9 : 1.9)
@@ -588,11 +593,10 @@ export class Game {
     if (this.mode !== 'guest') w.stat(p.mods, lv)
     this.disarm(p)
     const rig = makeRig(`w_${w.id}`), s = STARS[lv - 1], c: RGB = [...s.glow]
-    rig.root.scale.setScalar(0.95 + lv * 0.07)
     this.scene.add(rig.root)
     p.arm = { w, lv, rig }
     p.squash = 0.6
-    if (p === this.local) this.hud.arm({ name: w.name, text: w.text, lv })
+    this.showArm(p)
     this.quiet(() => {
       this.sfx('equip')
       this.fx.ground(G.ring, p.p.x, p.p.z, 3, 0.5, c)
@@ -601,9 +605,9 @@ export class Game {
     })
   }
 
-  /** 줍기: 빈손이거나 별이 더 많으면 바로, 같은 무기면 별 +1(별이 둘 넘게 적으면 빼고), 별이 같으면 위에 잠깐 서 있을 때만 바꿉니다. 나머지는 필살기를 채웁니다. */
+  /** 줍기: 빈손이거나 별이 더 많으면 바로, 같은 무기면 별 +1(별이 둘 넘게 적으면 빼고), 별이 같으면 위에 잠깐 서 있을 때만 바꿉니다. 나머지는 강화 조각이 됩니다. */
   private touch(d: Drop, p: Player, dt: number): boolean {
-    const a = p.arm, same = a?.w === d.w
+    const a = p.arm && { w: p.arm.w, lv: p.arm.lv }, same = a?.w === d.w
     let lv = 0
     if (!a || d.lv > a.lv) lv = d.lv
     else if (same && a.lv < 4 && d.lv >= a.lv - 1) lv = a.lv + 1
@@ -613,12 +617,79 @@ export class Game {
       this.equip(p, d.w, lv)
       this.num(p.p.x, 3, p.p.z, `${d.w.name} ${'★'.repeat(lv)}`, STARS[lv - 1].css, 27)
     } else {
-      this.as(p, () => this.charge(0.08 + d.lv * 0.05))
+      this.as(p, () => this.charge(0.05 + d.lv * 0.02))
       this.sfx('pick')
-      this.num(p.p.x, 3, p.p.z, '필살기 충전', '#ffd84a', 22)
+      this.num(p.p.x, 3, p.p.z, `강화 조각 +${BITS[d.lv]}`, '#ffd84a', 20)
     }
     this.emit('wx', d.id, lv ? this.players.indexOf(p) : -1, lv)
+    // 안 쓰는 무기와 바꾸고 남은 무기는 강화 조각이 됩니다.
+    if (!lv) this.gain(p, BITS[d.lv])
+    else if (a && !same) this.gain(p, BITS[a.lv])
     return true
+  }
+
+  private showArm(p: Player) {
+    if (p !== this.local || !p.arm) return
+    const w = p.arm.w
+    this.hud.arm({ name: w.name, text: p.plus >= 3 ? w.wake : w.text, lv: p.arm.lv, plus: p.plus, k: p.bits / plusCost(p.plus) })
+  }
+
+  /** 강화 조각을 모읍니다. 실패는 없습니다. */
+  private gain(p: Player, n: number) {
+    p.bits += n
+    const from = p.plus
+    while (p.bits >= plusCost(p.plus)) { p.bits -= plusCost(p.plus); p.plus++; p.mods.dmg += PLUS_DMG }
+    this.emit('up', this.players.indexOf(p), p.plus, p.bits)
+    this.showArm(p)
+    if (p.plus === from || !p.arm) return
+    const c: RGB = [...STARS[p.arm.lv - 1].glow], { x, z } = p.p, woke = wakeOf(p.plus) > wakeOf(from)
+    this.sfx('ready')
+    this.sfx('equip')
+    this.after(0.25, () => this.num(x, 3.4, z, `강화 +${p.plus}!`, '#ffd84a', 34))
+    this.fx.ground(G.ring, x, z, woke ? 7 : 4, 0.7, c)
+    this.fx.sparks(x, 1.2, z, 0, 0, woke ? 44 : 22, c, 10, 1)
+    this.fx.light(x, 2.4, z, c, woke ? 34 : 18, 0.5)
+    if (!woke) return
+    this.fx.ripple(x, 0.8, z, 6, 1, 0.5)
+    this.shake(0.3)
+    this.banner(`${p.arm.w.name} 각성${wakeOf(p.plus) > 1 ? ` ${wakeOf(p.plus)}단계` : ''}`, p.arm.w.wake)
+  }
+
+  /** 각성한 무기의 기술. 맞힐 때마다가 아니라 잠깐씩 쉬었다 나옵니다. k는 1~3단계. */
+  private wake(e: Enemy, k: number) {
+    const me = this.me, { x, z } = e.p, id = me.arm?.w.id
+    me.wakeCd = 1.9 - k * 0.3
+    const others = (n: number) => this.foes.filter((q) => q !== e && !q.dead && q.rise <= 0.6 && Math.hypot(q.p.x - x, q.p.z - z) < 11).sort((a, b) => Math.hypot(a.p.x - x, a.p.z - z) - Math.hypot(b.p.x - x, b.p.z - z)).slice(0, n)
+    if (id === 'hammer') this.after(0.05, () => {
+      const r = 2.2 + k * 0.4
+      this.fx.ground(G.ring, x, z, r * 1.3, 0.4, ELEM.fire.hot)
+      this.fx.smoke(x, 0.2, z, 6, r * 0.7, [0.4, 0.33, 0.32], 1.2)
+      this.fx.debris(x, 0.3, z, 8, [0x8f8388, 0x6b5f66], 0, 0, 7, 0.24)
+      this.sfx('slam')
+      this.blast(x, z, r, 90 + k * 60, 'rock', false, 9)
+    })
+    else if (id === 'needle') this.after(0.05, () => {
+      const r = 2.1 + k * 0.4
+      for (let i = 0; i < 5 + k * 2; i++) { const a = (i / (5 + k * 2)) * 6.283; this.fx.spike(x + Math.cos(a) * r * 0.7, z + Math.sin(a) * r * 0.7, rand(0.8, 1.5), 0.3, 0.7, Math.cos(a), Math.sin(a)) }
+      this.fx.ground(G.frost, x, z, r * 1.2, 1.5, ELEM.ice.mid)
+      this.sfx('ice')
+      this.blast(x, z, r, 70 + k * 45, 'ice', false, 3)
+    })
+    else if (id === 'bell') others(1 + k).forEach((q, i) => this.after(i * 0.08, () => this.ringBolt(q.p.x, q.p.z, 130 + k * 60)))
+    else if (id === 'ladle') this.after(0.05, () => {
+      this.fx.explode(x, z, 1.8 + k * 0.3, 'leaf')
+      this.sfx('leaf')
+      this.blast(x, z, 2.1 + k * 0.3, 60 + k * 45, 'leaf', false, 3)
+      for (const p of this.players) if (p.hp > 0) this.as(p, () => this.heal(p.max * 0.008 * k))
+    })
+    else if (id === 'fan') {
+      const n = 1 + k
+      for (let i = 0; i < n; i++) this.shot(me.p.x, me.p.z, me.face + (i - (n - 1) / 2) * 0.28, 25, { r: 0.6, life: 0.55, dmg: 100 + k * 40, elem: 'wind', pierce: 5, size: 0.45 })
+      this.sfx('wind')
+    } else {
+      for (const q of others(1 + k)) { const dx = q.p.x - x, dz = q.p.z - z, d = Math.hypot(dx, dz) || 1; this.shot(x + (dx / d) * (e.r + 0.3), z + (dz / d) * (e.r + 0.3), Math.atan2(dx, dz), 27, { r: 0.5, life: 0.5, dmg: 140 + k * 60, elem: 'bolt', size: 0.3 }) }
+      this.sfx('zap')
+    }
   }
 
   private updateDrops(dt: number) {
@@ -652,7 +723,11 @@ export class Game {
     r.root.position.set(p.p.x + sz * side + sx * ahead, p.p.y + 1.75 + Math.sin(t * 2.8) * 0.1, p.p.z - sx * side + sz * ahead)
     r.root.rotation.order = 'YXZ'
     r.root.rotation.set(0.15 + sw * 1.7, f, 0.3 - sw * 0.3)
-    r.u.uGlow.value = 1 + p.arm.lv * 0.12 + sw * 1.2
+    r.u.uGlow.value = 1 + p.arm.lv * 0.12 + Math.min(10, p.plus) * 0.07 + sw * 1.2
+    r.root.scale.setScalar(0.95 + p.arm.lv * 0.07 + Math.min(10, p.plus) * 0.025)
+    // 각성하면 무기 둘레에 빛이 돕니다.
+    const k = wakeOf(p.plus)
+    if (k && r.root.visible && Math.random() < 0.18 * k) { const a = rand(6.283), q = r.root.position; this.raw.p(q.x + Math.cos(a) * 0.5, q.y + rand(-0.5, 0.7), q.z + Math.sin(a) * 0.5, -Math.sin(a) * 1.6, rand(0.4, 1.4), Math.cos(a) * 1.6, [...STARS[p.arm.lv - 1].glow], { life: 0.5, size: 0.22 }) }
   }
 
   private freeze(e: Enemy, t: number) {
@@ -1526,6 +1601,7 @@ export class Game {
     const me = this.me, r = me.rig, sp = Math.hypot(me.v.x, me.v.z)
     me.ring?.set(me.p.x, me.p.z)
     me.armCd -= dt
+    me.wakeCd -= dt
     this.poseArm(me)
     r.root.rotation.order = 'YXZ'
     r.root.rotation.x = 0
@@ -1925,6 +2001,7 @@ export class Game {
         case 'm': this.mote(a[1], a[2], !!v[3]); break
         case 's': this.shot(a[1], a[2], a[3], a[4], v[5] as ShotOpt, a[6]); break
         case 'w': this.drop(a[1], a[2], a[3], a[4], a[5]); break
+        case 'up': { const p = this.players[a[1]]; if (p) { p.plus = a[2]; p.bits = a[3]; this.showArm(p) } break }
         case 'wx': {
           const d = this.drops.find((q) => q.id === a[1]), p = this.players[a[2]]
           if (!d) break
@@ -2045,7 +2122,7 @@ export class Game {
       g.strokeText(name, x, y)
       g.fillText(name, x, y)
       if (!near || this.mode === 'duo') continue
-      const tip = !a ? '줍기' : d.lv > a.lv ? '더 좋은 무기' : a.w === d.w ? (a.lv < 4 && d.lv >= a.lv - 1 ? '합치면 별 +1' : '필살기 충전') : d.lv === a.lv ? '서 있으면 바꿔요' : '필살기 충전'
+      const tip = !a ? '줍기' : d.lv > a.lv ? '더 좋은 무기' : a.w === d.w ? (a.lv < 4 && d.lv >= a.lv - 1 ? '합치면 별 +1' : `강화 조각 +${BITS[d.lv]}`) : d.lv === a.lv ? '서 있으면 바꿔요' : `강화 조각 +${BITS[d.lv]}`
       g.font = `${13 * k}px "Black Han Sans", sans-serif`
       g.strokeText(tip, x, y + 16 * k)
       g.fillStyle = '#fff'
