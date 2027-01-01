@@ -77,7 +77,7 @@ export default function Family({ sync, invite, hasPlan, finish }: {
   return (
     <section className="family">
       <h2>기기 연결</h2>
-      <p>각자 기기에서 같은 계획을 봐요. 도장은 아이 기기에서만 찍을 수 있어요.</p>
+      <p>각자 기기에서 같은 계획을 봐요. 할 일 체크는 아이 기기에서만 할 수 있어요.</p>
       <fieldset disabled={busy}>
         <legend>이 기기는 누가 써요?</legend>
         {(['child', ...PARENTS] as const).map((id) => (
@@ -101,7 +101,7 @@ export default function Family({ sync, invite, hasPlan, finish }: {
           <button type="button" className={code ? 'primary' : ''} disabled={!who || !code || busy} onClick={join}>연결하기</button>
         </div>
       </div>
-      <p className="hint">연결하면 별명, 할 일, 도장 기록이 인터넷 저장소에 올라가요. 실명 대신 별명을 써 주세요.</p>
+      <p className="hint">연결하면 별명, 할 일, 체크한 기록이 인터넷 저장소에 올라가요. 실명 대신 별명을 써 주세요.</p>
     </section>
   )
 }
