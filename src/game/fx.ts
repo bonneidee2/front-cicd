@@ -7,15 +7,19 @@ export const GLOW = 0, SPARK = 1, FIRE = 2, SMOKE = 3, STAR = 4
 /** 바닥 이펙트 모양 */
 export const G = { ring: 0, warn: 1, line: 2, scorch: 3, lava: 4, frost: 5, portal: 6, cone: 7, foot: 8 } as const
 
-export type Elem = 'fire' | 'ice' | 'bolt' | 'rock' | 'void'
+export type Elem = 'fire' | 'ice' | 'bolt' | 'rock' | 'void' | 'leaf' | 'wind' | 'drum'
 export const ELEM: Record<Elem, { hot: RGB; mid: RGB; css: string }> = {
   fire: { hot: [5, 2.1, 0.5], mid: [2.3, 0.4, 0.04], css: '#ffb03a' },
   ice: { hot: [0.9, 2.3, 3.8], mid: [0.22, 0.85, 1.9], css: '#a5ecff' },
   bolt: { hot: [4.2, 4, 1.3], mid: [2.5, 1.9, 0.35], css: '#fff27a' },
   rock: { hot: [2.6, 2.1, 1.5], mid: [1.1, 0.8, 0.5], css: '#fff3dc' },
   void: { hot: [4.2, 1, 3.3], mid: [2, 0.3, 1.9], css: '#ff8ce6' },
+  leaf: { hot: [1.6, 3.6, 0.6], mid: [0.5, 1.5, 0.15], css: '#c9f27a' },
+  wind: { hot: [1.2, 3.4, 2.6], mid: [0.25, 1.35, 0.95], css: '#9dffe0' },
+  drum: { hot: [4.2, 1.5, 1.4], mid: [2, 0.4, 0.45], css: '#ffb0bb' },
 }
 
+export const PETALS = [0xff9ac4, 0xffe27a, 0x7cc452, 0xa6e04f]
 const MAX_P = 2600
 const MAX_D = 320
 const MAX_S = 110
@@ -451,10 +455,13 @@ export class FX {
     this.flash(x, 1, z, c.hot, r * 1.35)
     this.light(x, 1.8, z, c.hot, 26 + r * 8, 0.45)
     this.ground(G.ring, x, z, r * 1.25, 0.5, c.mid)
-    this.ground(e === 'ice' ? G.frost : G.scorch, x, z, r * 0.9, 6, e === 'ice' ? c.mid : c.hot)
+    // 잎과 바람은 그을음과 불길 없이 꽃잎이 흩날립니다.
+    const soft = e === 'leaf' || e === 'wind'
+    if (!soft) this.ground(e === 'ice' ? G.frost : G.scorch, x, z, r * 0.9, 6, e === 'ice' ? c.mid : c.hot)
     this.ripple(x, 0.8, z, r * 1.5, 1.3)
     this.sparks(x, 0.7, z, 0, 0, 26, c.hot, 9 + r * 3, 1, 0.36)
-    if (e !== 'ice') this.fire(x, 0.4, z, 14, r * 0.5, c.mid, r * 0.62, 3.6)
+    if (soft) this.debris(x, 0.6, z, 12, e === 'leaf' ? PETALS : [0xe6fff6, 0x9fe8d0], 0, 0, 6, 0.18, 0.4)
+    else if (e !== 'ice') this.fire(x, 0.4, z, 14, r * 0.5, c.mid, r * 0.62, 3.6)
     this.smoke(x, 0.6, z, 9, r * 0.9, e === 'ice' ? [0.55, 0.7, 0.8] : [0.13, 0.11, 0.12], r * 0.6)
   }
 }

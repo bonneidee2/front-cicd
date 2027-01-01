@@ -1,10 +1,10 @@
 import * as THREE from 'three'
 import type { Sfx, Sound } from './audio'
 import { baseMods, FOES, HEROES, LAST_WAVE, LEVELS, UPGRADES, waveFoes, type Foe, type Hero, type Mods, type Upgrade } from './data'
-import { ELEM, FIRE, FX, G, GLOW, SMOKE, SPARK, type Elem, type GroundHandle } from './fx'
+import { ELEM, FIRE, FX, G, GLOW, SMOKE, PETALS, SPARK, type Elem, type GroundHandle } from './fx'
 import type { Input } from './input'
 import type { Link } from './net'
-import { makeRig, shardsOf, type Rig } from './models'
+import { makeRig, pinwheelGeo, shardsOf, type Rig } from './models'
 import type { Post } from './post'
 import { angDiff, clamp, damp, lerp, rand, type RGB } from './util'
 import { ARENA, type Obstacle, type Spot, type World } from './world'
@@ -61,8 +61,8 @@ type Enemy = {
   tx: number; tz: number
 }
 
-type Shot = { x: number; y: number; z: number; vx: number; vz: number; r: number; life: number; dmg: number; elem: Elem; foe: boolean; pierce: number; hit: Set<number>; heavy: boolean; mesh: THREE.Mesh; puff: number; id: number; owner: Player | null }
-type ShotOpt = { r: number; life: number; dmg: number; elem: Elem; foe?: boolean; pierce?: number; heavy?: boolean; size?: number; y?: number }
+type Shot = { x: number; y: number; z: number; vx: number; vz: number; r: number; life: number; dmg: number; elem: Elem; foe: boolean; pierce: number; hit: Set<number>; heavy: boolean; mesh: THREE.Mesh; puff: number; id: number; owner: Player | null; burst: number; back: boolean; turned: boolean; full: number }
+type ShotOpt = { r: number; life: number; dmg: number; elem: Elem; foe?: boolean; pierce?: number; heavy?: boolean; size?: number; y?: number; burst?: number; back?: number }
 type Mote = { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; heal: boolean }
 type Num = { x: number; y: number; z: number; vx: number; t: number; life: number; text: string; css: string; size: number }
 type Later = { t: number; f: () => void }
@@ -158,13 +158,14 @@ export class Game {
   private moteMesh: THREE.InstancedMesh
   private icicle = new THREE.OctahedronGeometry(1, 0).scale(0.15, 0.15, 1)
   private blob = new THREE.SphereGeometry(1, 12, 9)
+  private wheel = pinwheelGeo()
   private shotMat: Record<Elem, THREE.MeshBasicMaterial>
 
   constructor(o: { scene: THREE.Scene; cam: THREE.PerspectiveCamera; fx: FX; world: World; post: Post; snd: Sound; input: Input; hud: Hud; overlay: HTMLCanvasElement }) {
     this.scene = o.scene; this.cam = o.cam; this.fx = this.raw = o.fx; this.world = o.world; this.post = o.post; this.snd = o.snd; this.input = o.input; this.hud = o.hud
     this.g2 = o.overlay.getContext('2d')!
     const mk = (e: Elem) => new THREE.MeshBasicMaterial({ color: new THREE.Color(...ELEM[e].hot) })
-    this.shotMat = { fire: mk('fire'), ice: mk('ice'), bolt: mk('bolt'), rock: mk('rock'), void: mk('void') }
+    this.shotMat = { fire: mk('fire'), ice: mk('ice'), bolt: mk('bolt'), rock: mk('rock'), void: mk('void'), leaf: mk('leaf'), wind: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.1, 1.6), side: THREE.DoubleSide }), drum: mk('drum') }
     this.moteMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.17, 0), new THREE.MeshBasicMaterial(), 160)
     this.moteMesh.frustumCulled = false
     this.moteMesh.setColorAt(0, new THREE.Color())
@@ -490,6 +491,8 @@ export class Game {
       if (!me.ultOn) this.charge((d / 9000) * m.ult)
       if (o.elem === 'fire') { e.burn = 3; e.burnDps = Math.max(e.burnDps, base * 0.5 * m.elem) }
       if (o.elem === 'bolt') e.shock = 3
+      // 덩굴: 얼지는 않고 느려지기만 합니다.
+      if (o.elem === 'leaf' && e.frozen <= 0) e.chill = Math.max(e.chill, Math.min(0.95, 0.6 * m.elem * (big ? 0.6 : 1)))
       if (o.elem === 'ice' && e.frozen <= 0) {
         e.chill += (heavy ? 0.5 : 0.34) * m.elem * (big ? 0.35 : 1)
         if (e.chill >= 1) this.freeze(e, big ? 0.9 : 1.9)
@@ -678,19 +681,38 @@ export class Game {
 
   /** 적이 움직일 곳을 내다본 조준 각도 */
   private lead(t: Enemy) {
-    const p = this.me.p, d = Math.hypot(t.p.x - p.x, t.p.z - p.z), k = this.me.hero.id === 'jjireu' ? 0 : d / 24
+    const p = this.me.p, d = Math.hypot(t.p.x - p.x, t.p.z - p.z), k = ({ jjireu: 0, dudung: 0, saerok: d / 19, narae: d / 21 } as Partial<Record<string, number>>)[this.me.hero.id] ?? d / 24
     return Math.atan2(t.p.x + t.v.x * k - p.x, t.p.z + t.v.z * k - p.z)
   }
 
   private shot(x: number, z: number, a: number, speed: number, o: ShotOpt, id = this.nextId++) {
     this.emit('s', x, z, a, speed, o, id)
-    const ice = o.elem === 'ice' && !o.foe, m = new THREE.Mesh(ice ? this.icicle : this.blob, this.shotMat[o.elem]), s = o.size ?? 0.2
+    const ice = o.elem === 'ice' && !o.foe, m = new THREE.Mesh(ice ? this.icicle : o.back === undefined ? this.blob : this.wheel, this.shotMat[o.elem]), s = o.size ?? 0.2
     m.scale.setScalar(s)
     m.rotation.y = a
     const y = o.y ?? 1
     m.position.set(x, y, z)
     this.scene.add(m)
-    this.shots.push({ x, y, z, vx: Math.sin(a) * speed, vz: Math.cos(a) * speed, r: o.r, life: o.life, dmg: o.dmg, elem: o.elem, foe: !!o.foe, pierce: o.pierce ?? 0, hit: new Set(), heavy: !!o.heavy, mesh: m, puff: 0, id, owner: o.foe ? null : this.me })
+    this.shots.push({ x, y, z, vx: Math.sin(a) * speed, vz: Math.cos(a) * speed, r: o.r, life: o.life, dmg: o.dmg, elem: o.elem, foe: !!o.foe, pierce: o.pierce ?? 0, hit: new Set(), heavy: !!o.heavy, mesh: m, puff: 0, id, owner: o.foe ? null : o.back === undefined ? this.me : (this.players[o.back] ?? this.me), burst: o.burst ?? 0, back: o.back !== undefined, turned: false, full: o.life })
+  }
+
+  /** 잠깐 어질어질하게 합니다. 큰 적은 짧게, 보스는 걸리지 않습니다. */
+  private daze(e: Enemy, t: number) {
+    if (e.dead || e.kind === 'boss') return
+    this.cancel(e)
+    e.stun = Math.max(e.stun, t * this.mods.elem * (e.kind === 'brute' ? 0.5 : 1))
+    for (let i = 0; i < 4; i++) this.fx.flash(e.p.x + Math.cos(i * 1.571) * 0.6, e.rig.h + 0.35, e.p.z + Math.sin(i * 1.571) * 0.6, [3, 2.4, 0.7], 0.8)
+  }
+
+  /** 씨앗이 터집니다. */
+  private pop(s: Shot) {
+    const c = ELEM.leaf
+    this.fx.ground(G.ring, s.x, s.z, s.burst * 1.25, 0.35, c.hot)
+    this.fx.flash(s.x, 0.8, s.z, c.hot, s.burst)
+    this.fx.sparks(s.x, 0.5, s.z, 0, 0, 10, c.hot, 8, 1, 0.3)
+    this.fx.debris(s.x, 0.5, s.z, s.heavy ? 10 : 6, PETALS, 0, 0, 5, 0.17, 0.4)
+    this.sfx('leaf')
+    this.blast(s.x, s.z, s.burst, s.dmg, 'leaf', s.heavy, 4)
   }
 
   private attack() {
@@ -721,6 +743,29 @@ export class Game {
       for (let i = 0; i < n; i++) this.shot(x, z, a + (i - (n - 1) / 2) * 0.14, heavy ? 30 : 25, { r: heavy ? 0.6 : 0.4, life: h.range / 25, dmg: h.dmg * (heavy ? 1.7 : 1) * (n > 1 ? 0.8 : 1), elem: 'ice', pierce: heavy ? 99 : 3, heavy, size: heavy ? 1.35 : 0.85 })
       for (let i = 0; i < 6; i++) this.fx.p(x, 1, z, sx * rand(2, 8) + rand(-2, 2), rand(0, 2), sz * rand(2, 8) + rand(-2, 2), [0.5, 0.7, 0.85], { life: 0.45, size: 0.4, grow: 0.9, kind: SMOKE, add: 0.4, drag: 4 })
       this.sfx('ice')
+    } else if (h.id === 'saerok') {
+      const n = (heavy ? 3 : 2) + m.multi, w = 0.16 * (n - 1)
+      for (let i = 0; i < n; i++) this.shot(x, z, a + lerp(-w / 2, w / 2, n > 1 ? i / (n - 1) : 0.5), 19, { r: 0.42, life: h.range / 19, dmg: h.dmg * (heavy ? 1.3 : 1), elem: 'leaf', heavy, size: heavy ? 0.34 : 0.26, burst: heavy ? 2.4 : 1.9 })
+      this.fx.debris(x, 1, z, 3, PETALS, sx, sz, 4, 0.13)
+      this.sfx('leaf')
+    } else if (h.id === 'narae') {
+      const n = 1 + m.multi + (heavy ? 1 : 0)
+      for (let i = 0; i < n; i++) this.shot(x, z, a + (i - (n - 1) / 2) * 0.3, 21, { r: heavy ? 0.75 : 0.6, life: (h.range / 21) * 2, dmg: h.dmg * (heavy ? 1.25 : 1) * (n > 1 ? 0.8 : 1), elem: 'wind', pierce: 999, heavy, size: heavy ? 0.85 : 0.68, back: this.players.indexOf(me) })
+      this.sfx('wind')
+    } else if (h.id === 'dudung') {
+      // 탄 없이 눈앞을 바로 때립니다. 세 번째는 둘레 전체.
+      const reach = (heavy ? 4.9 : h.range) * (1 + m.multi * 0.13), half = heavy ? Math.PI : 0.95, dm = h.dmg * (heavy ? 1.25 : 1) * (1 + m.multi * 0.15)
+      this.fx.ground(G.cone, me.p.x, me.p.z, reach * 1.1, 0.32, c.mid, { rot: a, p: heavy ? 4 : 1.1 })
+      this.fx.ground(G.ring, heavy ? me.p.x : x, heavy ? me.p.z : z, heavy ? reach * 1.2 : 2.2, 0.34, c.hot)
+      if (heavy) { this.fx.ripple(me.p.x, 0.8, me.p.z, reach, 1, 0.35); this.fx.smoke(me.p.x, 0.2, me.p.z, 7, 2, [0.36, 0.28, 0.3], 1.2); this.shake(0.2) }
+      for (const e of [...this.foes]) {
+        const ex = e.p.x - me.p.x, ez = e.p.z - me.p.z, d = Math.hypot(ex, ez) || 1
+        if (d - e.r > reach || (d > 1.4 && Math.abs(angDiff(Math.atan2(ex, ez), a)) > half)) continue
+        this.hurt(e, dm, { dx: ex / d, dz: ez / d, kb: heavy ? 11 : 6, elem: 'drum', heavy })
+        if (heavy) this.daze(e, 0.9)
+      }
+      for (const o of this.world.obstacles) { const ex = o.x - me.p.x, ez = o.z - me.p.z; if (o.on && Math.hypot(ex, ez) - o.r < reach && Math.abs(angDiff(Math.atan2(ex, ez), a)) < half) this.smash(o, dm) }
+      this.sfx('drum')
     } else {
       // 조준 방향에서 가장 가까운 적을 찾아 번개를 이어 붙입니다.
       let t: Enemy | null = null, bs = Infinity
@@ -812,6 +857,70 @@ export class Game {
         if (d > 9 + e.r || e.rise > 0.6) continue
         this.after(d * 0.022, () => { if (e.dead) return; this.hurt(e, 620, { dx: dx / (d || 1), dz: dz / (d || 1), kb: 5, elem: 'ice', heavy: true }); if (!e.dead) this.freeze(e, e.kind === 'boss' ? 1.2 : 2.8) })
       }
+    } else if (me.hero.id === 'saerok') {
+      this.sfx('ready')
+      this.sfx('leaf')
+      this.shake(0.3)
+      this.fx.ground(G.ring, x, z, 8, 0.7, c.hot)
+      this.fx.ground(G.portal, x, z, 6.2, 5.4, [0.1, 0.3, 0.04])
+      this.fx.ground(G.foot, x, z, 6.2, 5.4, c.mid)
+      for (let i = 0; i < 4; i++) this.fx.debris(x + rand(-3, 3), 0.4, z + rand(-3, 3), 9, PETALS, 0, 0, 8, 0.22, 0.5)
+      this.blast(x, z, 6.2, 420, 'leaf', true, 7)
+      for (let i = 1; i <= 10; i++) this.after(i * 0.5, () => {
+        for (const p of this.players) if (p.hp > 0 && p.hp < p.max && Math.hypot(p.p.x - x, p.p.z - z) < 6.2) { const v = p.max * 0.05; this.as(p, () => this.heal(v)); this.num(p.p.x, 2.5, p.p.z, `+${Math.round(v)}`, '#86f09a', 18) }
+        for (const e of [...this.foes]) if (Math.hypot(e.p.x - x, e.p.z - z) < 6.2 + e.r) { this.hurt(e, 95, { elem: 'leaf', quiet: true }); if (!e.dead && e.frozen <= 0) e.chill = Math.max(e.chill, 0.8) }
+        for (let k = 0; k < 3; k++) { const a = rand(6.283), r = rand(1, 5.8), px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r; this.fx.debris(px, 0.2, pz, 2, PETALS, 0, 0, 4, 0.18, 0.4); this.fx.sparks(px, 0.2, pz, 0, 0, 2, [0.8, 3, 1.1], 5, 0.4, 0.28) }
+      })
+    } else if (me.hero.id === 'narae') {
+      const ex = x + Math.sin(me.face) * 4.5, ez = z + Math.cos(me.face) * 4.5, l = Math.max(1, Math.hypot(ex, ez) / (ARENA - 3)), tx = ex / l, tz = ez / l
+      this.sfx('wind')
+      this.sfx('dodge')
+      this.shake(0.35)
+      this.fx.ground(G.portal, tx, tz, 7.5, 3, [0.06, 0.36, 0.26])
+      for (let i = 0; i < 26; i++) this.after(i * 0.1, () => {
+        this.fine = true
+        // 아래는 좁고 위로 갈수록 넓은 회오리 기둥
+        for (let k = 0; k < 12; k++) {
+          const h = (k / 12) * 4.6 + rand(0.1, 0.5), a = i * 1.3 + k * 2.4, r = 0.35 + h * 0.42, v = 5 + h
+          if (k % 3) this.fx.p(tx + Math.cos(a) * r, h, tz + Math.sin(a) * r, -Math.sin(a) * v, 1.5, Math.cos(a) * v, [0.5, 0.95, 0.85], { life: 0.5, size: 0.8 + h * 0.16, grow: 0.7, kind: SMOKE, add: 0.15, drag: 3 })
+          else this.fx.p(tx + Math.cos(a) * r, h, tz + Math.sin(a) * r, -Math.sin(a) * v * 2, 2, Math.cos(a) * v * 2, c.hot, { life: 0.35, size: 0.45, kind: SPARK })
+        }
+        this.fine = false
+        if (i % 6 === 0) { this.sfx('wind'); this.fx.ripple(tx, 1.5, tz, 4, 0.7, 0.5) }
+        for (const e of [...this.foes]) {
+          const dx = tx - e.p.x, dz = tz - e.p.z, d = Math.hypot(dx, dz) || 1
+          if (d > 7.5 + e.r || e.rise > 0 || e.kind === 'boss') { if (e.kind === 'boss' && d < 5 && i % 4 === 0) this.hurt(e, 130, { elem: 'wind', quiet: true }); continue }
+          const s = Math.min(d * 5, 12) / (e.kind === 'brute' ? 2.2 : 1)
+          this.cancel(e)
+          e.stun = Math.max(e.stun, 0.2)
+          e.v.x = (dx / d) * s - (dz / d) * s * 0.5
+          e.v.z = (dz / d) * s + (dx / d) * s * 0.5
+          if (i % 4 === 0 && d < 4) this.hurt(e, 130, { elem: 'wind', quiet: true })
+        }
+      })
+      this.after(2.65, () => { this.fx.explode(tx, tz, 4, 'wind'); this.sfx('boom'); this.shake(0.5); this.punch(0.6); this.blast(tx, tz, 4.6, 520, 'wind', true, 15) })
+    } else if (me.hero.id === 'dudung') {
+      me.safe = 1.5
+      for (let i = 0; i < 3; i++) this.after(i * 0.42, () => {
+        if (me.hp <= 0) return
+        const px = me.p.x, pz = me.p.z, r = 4.8 + i * 2
+        me.squash = 1.3
+        me.swing = 1
+        this.fx.ground(G.ring, px, pz, r * 1.2, 0.55, c.hot)
+        this.fx.ground(G.cone, px, pz, r, 0.4, c.mid, { p: 4 })
+        this.fx.ripple(px, 0.8, pz, r * 1.3, 1.6, 0.5)
+        this.fx.flash(px, 1.2, pz, c.hot, 3)
+        this.fx.smoke(px, 0.2, pz, 10, r * 0.6, [0.36, 0.28, 0.3], 1.6)
+        this.fx.debris(px, 0.2, pz, 10, [0x8f8388, 0x6b5f66], 0, 0, 8, 0.26)
+        if (i === 2) this.fx.ground(G.lava, px, pz, r * 0.8, 3, c.mid)
+        this.sfx('drum')
+        this.sfx('slam')
+        this.shake(0.5 + i * 0.15)
+        this.freezeFrame(0.05)
+        this.punch(0.6)
+        this.blast(px, pz, r, 360 + i * 60, 'drum', true, 10)
+        for (const e of this.foes) if (Math.hypot(e.p.x - px, e.p.z - pz) < r + e.r) this.daze(e, 1.3)
+      })
     } else {
       me.storm = 2.4
       me.stormN = 0
@@ -1305,12 +1414,15 @@ export class Game {
     const up = me.leap || me.storm > 0 ? -2.6 : 0
     const wave = this.state === 'menu' ? Math.max(0, Math.sin(this.menuT * 1.1)) : 0
     if (r.armR) { r.armR.rotation.x = up || -s * 0.6 * run - Math.sin(me.swing * Math.PI) * 1.9; r.armR.rotation.z = 0 }
-    if (r.armL) { r.armL.rotation.x = up || s * 0.6 * run - (me.hero.id === 'gudeul' ? Math.sin(me.swing * Math.PI) * 1.9 : 0); r.armL.rotation.z = -wave * (2 + Math.sin(this.menuT * 11) * 0.35) }
+    if (r.armL) { r.armL.rotation.x = up || s * 0.6 * run - (me.hero.id === 'gudeul' || me.hero.id === 'dudung' ? Math.sin(me.swing * Math.PI) * 1.9 : 0); r.armL.rotation.z = -wave * (2 + Math.sin(this.menuT * 11) * 0.35) }
     // 항상 새어 나오는 원소 기운
     if (Math.random() < dt * (me.hero.id === 'gudeul' ? 16 : 11)) {
       const f = me.face
       if (me.hero.id === 'gudeul') { const ox = 0.24 * Math.cos(f) - 0.22 * Math.sin(f), oz = -0.24 * Math.sin(f) - 0.22 * Math.cos(f); this.fx.p(me.p.x + ox, me.p.y + 2.3, me.p.z + oz, rand(-0.2, 0.2), rand(1, 2), rand(-0.2, 0.2), [0.3, 0.26, 0.27], { life: 1, size: 0.25, grow: 0.7, kind: SMOKE, add: 0.1 }) }
       else if (me.hero.id === 'buru') this.fx.p(me.p.x + rand(-0.8, 0.8), me.p.y + rand(0.4, 2.2), me.p.z + rand(-0.8, 0.8), 0, -0.6, 0, [0.9, 1.7, 2.2], { life: 1, size: 0.17 })
+      else if (me.hero.id === 'saerok') this.fx.p(me.p.x + rand(-0.7, 0.7), me.p.y + rand(1, 2.4), me.p.z + rand(-0.7, 0.7), rand(-0.4, 0.4), 0.5, rand(-0.4, 0.4), Math.random() < 0.5 ? [2, 0.8, 1.2] : [1.4, 1.9, 0.5], { life: 1.2, size: 0.15 })
+      else if (me.hero.id === 'narae') { const q = rand(6.283); this.fx.p(me.p.x + Math.cos(q) * 0.9, me.p.y + rand(0.2, 1.8), me.p.z + Math.sin(q) * 0.9, -Math.sin(q) * 3, 0.6, Math.cos(q) * 3, [0.5, 1.5, 1.1], { life: 0.4, size: 0.2, kind: SPARK }) }
+      else if (me.hero.id === 'dudung') { if (Math.random() < 0.15) this.fx.p(me.p.x, me.p.y + 2.3, me.p.z, rand(-0.4, 0.4), 1, rand(-0.4, 0.4), [2.2, 0.9, 0.8], { life: 0.9, size: 0.22 }) }
       else if (Math.random() < 0.35) { const x = me.p.x + 0.56 * Math.sin(f), z = me.p.z + 0.56 * Math.cos(f); this.fx.bolt(x, me.p.y + 1.5, z, x + rand(-0.7, 0.7), me.p.y + rand(0.9, 2.2), z + rand(-0.7, 0.7), ELEM.bolt.mid, 0.06, 0.1) }
     }
   }
@@ -1419,11 +1531,22 @@ export class Game {
 
   private updateShots(dt: number) {
     for (const s of this.shots) this.as(s.owner ?? this.local, () => this.flyShot(s, dt))
-    this.shots = this.shots.filter((s) => { if (s.life > 0 && Math.hypot(s.x, s.z) < ARENA + 6) return true; this.scene.remove(s.mesh); this.emit('x', s.id); return false })
+    this.shots = this.shots.filter((s) => { if (s.life > 0 && Math.hypot(s.x, s.z) < ARENA + 6) return true; if (s.burst && this.mode !== 'guest') this.as(s.owner ?? this.local, () => this.pop(s)); this.scene.remove(s.mesh); this.emit('x', s.id); return false })
   }
 
   private flyShot(s: Shot, dt: number) {
     s.life -= dt
+    if (s.back) {
+      s.mesh.rotation.y += dt * 22
+      if (s.life < s.full / 2) {
+        // 돌아오는 길: 던진 영웅을 따라가고, 적을 한 번 더 때립니다.
+        if (!s.turned) { s.turned = true; s.hit.clear(); s.life = s.full / 2 }
+        const o = (s.owner ?? this.local).p, dx = o.x - s.x, dz = o.z - s.z, d = Math.hypot(dx, dz) || 1, k = damp(10, dt)
+        s.vx += ((dx / d) * 24 - s.vx) * k
+        s.vz += ((dz / d) * 24 - s.vz) * k
+        s.life = d < 0.9 ? 0 : Math.max(s.life, 0.05)
+      }
+    }
     s.x += s.vx * dt
     s.z += s.vz * dt
     s.mesh.position.set(s.x, s.y, s.z)
@@ -1433,13 +1556,15 @@ export class Game {
       s.puff = 0.022
       if (s.elem === 'ice') this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.3, 0.3), rand(-0.5, 0.5), c.mid, { life: 0.3, size: s.heavy ? 0.9 : 0.55, grow: -0.4 })
       else if (s.foe) this.fx.p(s.x, s.y, s.z, rand(-0.5, 0.5), rand(-0.2, 0.6), rand(-0.5, 0.5), c.mid, { life: 0.35, size: 1, grow: -0.7, kind: Math.random() < 0.5 ? FIRE : GLOW })
+      else if (s.elem === 'wind' || s.elem === 'leaf') this.fx.p(s.x, s.y, s.z, rand(-1, 1), rand(-0.3, 0.6), rand(-1, 1), c.mid, { life: 0.28, size: s.elem === 'wind' ? 0.95 : 0.7, grow: -0.5 })
       else this.fx.p(s.x, s.y, s.z, s.vx * 0.15, rand(0, 1), s.vz * 0.15, c.mid, { life: 0.22, size: 0.55, grow: 0.25, kind: FIRE, add: 0.6 })
     }
     if (this.mode === 'guest') return
     for (const o of this.world.obstacles) {
       if (!o.on || Math.hypot(o.x - s.x, o.z - s.z) > o.r + s.r * 0.6) continue
-      if (!s.foe) this.smash(o, s.dmg)
-      if (o.kind !== 'crystal') { s.life = 0; this.fx.sparks(s.x, s.y, s.z, -s.vx * 0.03, -s.vz * 0.03, 5, c.hot, 7); this.fx.debris(s.x, s.y, s.z, 1, [0xa79a9c], -s.vx * 0.03, -s.vz * 0.03, 4, 0.14) }
+      // 바람개비는 돌 위로 넘어갑니다.
+      if (!s.foe && (!s.back || o.kind === 'crystal')) this.smash(o, s.dmg)
+      if (o.kind !== 'crystal' && !s.back) { s.life = 0; this.fx.sparks(s.x, s.y, s.z, -s.vx * 0.03, -s.vz * 0.03, 5, c.hot, 7); this.fx.debris(s.x, s.y, s.z, 1, [0xa79a9c], -s.vx * 0.03, -s.vz * 0.03, 4, 0.14) }
     }
     if (s.life <= 0) return
     if (s.foe) {
@@ -1455,6 +1580,7 @@ export class Game {
     for (const e of this.foes) {
       if (e.dead || e.rise > 0.6 || s.hit.has(e.id) || Math.hypot(e.p.x - s.x, e.p.z - s.z) > e.r + s.r) continue
       s.hit.add(e.id)
+      if (s.burst) { s.life = 0; break }
       this.hurt(e, s.dmg, { dx: s.vx / v, dz: s.vz / v, kb: s.elem === 'fire' ? 2.6 : 6, elem: s.elem, heavy: s.heavy })
       if (s.pierce-- <= 0) { s.life = 0; break }
     }

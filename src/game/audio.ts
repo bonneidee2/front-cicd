@@ -1,5 +1,5 @@
 // 음원 파일 없이 모두 Web Audio로 합성합니다. 음악도 이 게임용으로 새로 만든 루프입니다.
-export type Sfx = 'hit' | 'heavy' | 'kill' | 'boom' | 'fire' | 'ice' | 'zap' | 'thunder' | 'freeze' | 'dodge' | 'hurt' | 'pick' | 'wave' | 'warn' | 'ready' | 'ui' | 'win' | 'lose' | 'slam'
+export type Sfx = 'hit' | 'heavy' | 'kill' | 'boom' | 'fire' | 'ice' | 'zap' | 'thunder' | 'freeze' | 'dodge' | 'hurt' | 'pick' | 'wave' | 'warn' | 'ready' | 'ui' | 'win' | 'lose' | 'slam' | 'leaf' | 'wind' | 'drum'
 
 export class Sound {
   muted = false
@@ -85,6 +85,9 @@ export class Sound {
       case 'ice': this.hiss('highpass', 3200, 7200, 0.1, 0.16); this.tone('sine', 1250 * v, 620, 0.13, 0.15); break
       case 'zap': this.tone('sawtooth', 1700 * v, 130, 0.1, 0.15); this.hiss('highpass', 2600, 5200, 0.08, 0.2); break
       case 'thunder': this.hiss('highpass', 1900, 420, 0.13, 0.6); this.tone('sine', 110, 28, 0.5, 0.75); this.hiss('lowpass', 950, 100, 0.55, 0.55); break
+      case 'leaf': this.tone('sine', 420 * v, 900, 0.08, 0.3); this.hiss('bandpass', 1500, 3200, 0.1, 0.25, 1.4); break
+      case 'wind': this.hiss('bandpass', 700 * v, 2100, 0.2, 0.5, 2.2); this.tone('triangle', 680 * v, 430, 0.1, 0.1); break
+      case 'drum': this.tone('sine', 165 * v, 58, 0.34, 1); this.tone('triangle', 330 * v, 110, 0.1, 0.35); this.hiss('lowpass', 900, 160, 0.09, 0.4); break
       case 'freeze': for (let i = 0; i < 6; i++) this.tone('sine', 1500 + Math.random() * 2100, 1300, 0.28, 0.09, now + i * 0.022); this.hiss('highpass', 5200, 2400, 0.28, 0.16); break
       case 'dodge': this.hiss('bandpass', 480, 2300, 0.19, 0.45, 1.1); break
       case 'hurt': this.tone('sawtooth', 210, 75, 0.2, 0.32); this.hiss('lowpass', 1300, 200, 0.16, 0.55); break

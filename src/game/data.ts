@@ -1,6 +1,6 @@
 import type { Elem } from './fx'
 
-export type HeroId = 'gudeul' | 'buru' | 'jjireu'
+export type HeroId = 'gudeul' | 'buru' | 'jjireu' | 'saerok' | 'narae' | 'dudung'
 export type Hero = {
   id: HeroId; name: string; role: string; elem: Elem; color: string
   attack: string; ult: string; ultName: string
@@ -18,6 +18,15 @@ export const HEROES: Hero[] = [
   { id: 'jjireu', name: '찌르', role: '번개를 튕기는 장수풍뎅이', elem: 'bolt', color: '#ffe04a',
     attack: '번개가 적 사이를 튕겨 다녀요', ultName: '천둥 소나기', ult: '하늘에서 벼락이 쏟아져요',
     hp: 3300, speed: 7.3, range: 9, every: 0.34, dmg: 150, bars: [3, 3, 4] },
+  { id: 'saerok', name: '새록이', role: '등에 꽃밭을 얹은 달팽이', elem: 'leaf', color: '#a6e04f',
+    attack: '씨앗이 펑 터져 여럿을 때리고 느리게 해요', ultName: '활짝 꽃밭', ult: '꽃밭 위의 우리 편이 회복돼요',
+    hp: 3700, speed: 6.1, range: 10.5, every: 0.5, dmg: 150, bars: [4, 3, 4] },
+  { id: 'narae', name: '나래', role: '바람을 타는 하늘다람쥐', elem: 'wind', color: '#6ff0c4',
+    attack: '바람개비가 날아갔다 돌아오며 두 번 때려요', ultName: '회오리', ult: '적을 한곳으로 빨아들여요',
+    hp: 2900, speed: 7.9, range: 10, every: 0.48, dmg: 215, bars: [2, 4, 4] },
+  { id: 'dudung', name: '두둥이', role: '배가 북인 아기 곰', elem: 'drum', color: '#ff7f93',
+    attack: '가까운 적을 쿵 울려요. 세 번째는 둘레를 기절시켜요', ultName: '큰북 세 번', ult: '점점 커지는 울림을 세 번 내보내요',
+    hp: 4800, speed: 6.5, range: 4.3, every: 0.46, dmg: 330, bars: [5, 5, 1] },
 ]
 
 export type Mods = {
@@ -35,7 +44,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'hp', name: '단단한 룬', text: '최대 체력 +25%, 바로 회복', tint: '#6fe08a', max: 4, apply: (m) => { m.hp += 0.25 } },
   { id: 'crit', name: '매서운 룬', text: '치명타 확률 +12%, 피해 +20%', tint: '#ff5d8f', max: 4, apply: (m) => { m.crit += 0.12; m.critMul += 0.2 } },
   { id: 'speed', name: '바람 룬', text: '이동 속도 +10%, 구르기 회복 +20%', tint: '#8be8ff', max: 3, apply: (m) => { m.speed += 0.1; m.dodge += 0.2 } },
-  { id: 'elem', name: '원소 룬', text: '불, 얼음, 번개 효과 +50%', tint: '#b58cff', max: 3, apply: (m) => { m.elem += 0.5 } },
+  { id: 'elem', name: '원소 룬', text: '불, 얼음, 번개 같은 원소 효과 +50%', tint: '#b58cff', max: 3, apply: (m) => { m.elem += 0.5 } },
   { id: 'ult', name: '폭주 룬', text: '필살기가 35% 빨리 차요', tint: '#ff9bf0', max: 3, apply: (m) => { m.ult += 0.35 } },
   { id: 'multi', name: '갈라지는 룬', text: '공격 갈래가 늘어나요', tint: '#ffb35c', max: 3, rare: true, apply: (m) => { m.multi += 1 } },
   { id: 'boom', name: '연쇄 폭발 룬', text: '쓰러진 적이 펑 터져 주변을 때려요', tint: '#ff6a3a', max: 2, rare: true, apply: (m) => { m.boomKill += 1 } },
