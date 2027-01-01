@@ -103,7 +103,7 @@ main {
 .tick.on { border-color: var(--seal); color: var(--seal); }
 .homework-list { margin-bottom: 2rem; }
 form > .hint { margin: 0.75rem 0 0; }
-.draft { margin: 1rem 0; padding: 1rem; border: 2px solid var(--line); border-radius: 18px; }
+.split { margin-top: 1.5rem; }
 .subject { padding-inline: 0.8rem; }
 .items { display: grid; justify-items: start; }
 .items div { display: flex; gap: 0.4rem; width: 100%; }

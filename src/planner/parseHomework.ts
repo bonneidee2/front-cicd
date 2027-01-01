@@ -1,43 +1,13 @@
-import { dateKey, type Place } from './store.ts'
+import { dateKey } from './store.ts'
 
-/** 찾지 못한 칸은 비워 두고 화면에서 사람이 채웁니다. */
-export type ParsedHomework = { place: Place | null; subject: string; due: string; items: string[] }
-
-const SUBJECTS: [string, RegExp][] = [
-  ['국어', /국어|받아쓰기|독서록|논술/],
-  ['수학', /수학|수익힘|연산/],
-  ['영어', /영어|영단어|파닉스/],
-  ['과학', /과학/],
-  ['사회', /사회/],
-  ['한국사', /한국사/],
-  ['한자', /한자/],
-  ['피아노', /피아노/],
-  ['미술', /미술/],
-  ['음악', /음악/],
-  ['코딩', /코딩/],
-]
+const LABELS = /국어|수학|영어|과학|사회|한국사|한자|피아노|미술|음악|코딩|학원|학교/g
 const DAYS = '일월화수목금토'
 const WEEKDAY = '(?:\\s*\\(?[일월화수목금토](?:요일)?\\)?)?'
 const DUE_END = '\\s*(?:까지|마감|제출)(?:\\s*(?:제출|마감))?'
 const FILLER = /숙제|과제|알림장|오늘의?|입니다|이에요|예요|해\s*오세요|해\s*주세요|제출|[\s[\]()<>【】〈〉《》:：.,!~·*#-]/g
 const GREETING = /^(?:안녕하세요|안녕하십니까|감사합니다|고맙습니다)/
 const BULLET = /^\s*(?:[-–—*•·▪■□▶▷●○◦☐☑✓✔]+|\(?\d{1,2}[.)](?!\d)|[①-⑳])\s*/u
-
-function subjectOf(text: string): string {
-  let best = { name: '', at: Infinity }
-  for (const [name, pattern] of SUBJECTS) {
-    const at = text.search(pattern)
-    if (at >= 0 && at < best.at) best = { name, at }
-  }
-  return best.name
-}
-
-function placeOf(text: string): Place | null {
-  const academy = text.indexOf('학원')
-  const school = text.indexOf('학교')
-  if (academy < 0 && school < 0) return null
-  return school < 0 || (academy >= 0 && academy < school) ? 'academy' : 'school'
-}
+const DATE_ONLY = /^\d{1,2}\s*(?:월\s*|[/.])\s*\d{1,2}일?\s*(?:\(?[일월화수목금토](?:요일)?\)?)?$/
 
 function monthDay(month: number, day: number, today: Date): string {
   const date = new Date(today.getFullYear(), month - 1, day)
@@ -84,69 +54,30 @@ function splitLine(line: string): string[] {
   })
 }
 
-const emptyOf = (text: string) => {
-  // '독서록', '받아쓰기'처럼 과목을 짐작하게 하는 말은 그 자체로 숙제 내용입니다.
-  const names = SUBJECTS.reduce((rest, [name]) => rest.replace(name, ''), text)
-  return names.replace(/학원|학교/g, '').replace(FILLER, '') === ''
-}
+/** 과목이나 학원/학교 이름뿐이라 숙제 내용이 없는 글 */
+const isLabel = (text: string) => text.replace(LABELS, '').replace(FILLER, '') === ''
 
-export function parseHomework(text: string, today: Date): ParsedHomework[] {
-  type Found = { place: Place | null; subject: string; due: string; text: string }
-  const found: Found[] = []
-  /** '[수학학원]' 같은 제목 줄이 아래 줄들에 주는 값 */
-  let title = { place: null as Place | null, subject: '', due: '' }
-  const dues = new Set<string>()
-  const places = new Set<Place>()
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const bare = rawLine.replace(BULLET, '').trim()
-    if (!bare || GREETING.test(bare)) continue
+/** 통째로 붙여 넣은 글을 하나씩 체크할 내용으로 나눕니다. 마감일이 하나로 정해지지 않으면 due는 빈 값입니다. */
+export function parseHomework(text: string, today: Date): { items: string[]; due: string } {
+  const lines = text.split(/\r?\n/)
+    .map((line) => line.replace(BULLET, '').trim())
     // 날짜만 있는 줄은 보통 알림장을 쓴 날이라 마감일로 보지 않습니다.
-    if (/^\d{1,2}\s*(?:월\s*|[/.])\s*\d{1,2}일?\s*(?:\(?[일월화수목금토](?:요일)?\)?)?$/.test(bare)) continue
+    .filter((line) => line && !GREETING.test(line) && !DATE_ONLY.test(line))
+    .map((line) => ({ line, ...takeDue(line, today) }))
 
-    const { due: lineDue, rest } = takeDue(bare, today)
-    if (lineDue) dues.add(lineDue)
-    const linePlace = placeOf(rest)
-    if (linePlace) places.add(linePlace)
+  const dues = new Set(lines.map(({ due }) => due).filter(Boolean))
+  // 마감일이 여러 개면 어느 내용의 마감인지 알 수 있게 글에 그대로 남깁니다.
+  const single = dues.size === 1
 
-    if (emptyOf(rest)) {
-      const subject = subjectOf(rest)
-      // 마감일만 있는 줄은 앞뒤 숙제 모두의 마감일이므로 제목은 그대로 둡니다.
-      if (subject || linePlace) title = { place: linePlace ?? title.place, subject, due: lineDue }
-      else if (lineDue) title = { ...title, due: lineDue }
-      continue
-    }
-
-    // '수학: 12쪽', '[영어학원] 단어 외우기'의 앞부분
-    const label = rest.match(/^\s*(?:[[(【<]([^\])】>]{1,15})[\])】>]\s*[:：]?|([^:：\d]{1,15})[:：])\s*(?=\S)/)
-    const labelText = label ? label[1] ?? label[2] : ''
-    const labelled = label !== null && emptyOf(labelText)
-    let subject = labelled ? subjectOf(labelText) : ''
-    for (const piece of splitLine(labelled ? rest.slice(label[0].length) : rest)) {
-      const content = piece.replace(BULLET, '').replace(/\s+/g, ' ').replace(/^[\s:：,.-]+|[\s:：,-]+$/g, '').trim()
-      if (!content) continue
-      // 한 줄 안에서는 앞에 나온 과목이 다음 과목이 나올 때까지 이어집니다.
-      subject = subjectOf(content) || subject
-      if (emptyOf(content)) continue
-      found.push({
-        place: linePlace ?? title.place,
-        subject: subject || title.subject,
-        due: lineDue || title.due,
-        text: content.slice(0, 100),
-      })
-    }
-  }
-
-  const onlyDue = dues.size === 1 ? [...dues][0] : ''
-  const onlyPlace = places.size === 1 ? [...places][0] : null
-  const groups = new Map<string, ParsedHomework>()
-  for (const item of found) {
-    const place = item.place ?? onlyPlace
-    const due = item.due || onlyDue
-    const key = `${place}|${item.subject}|${due}`
-    const group = groups.get(key) ?? { place, subject: item.subject, due, items: [] }
-    group.items.push(item.text)
-    groups.set(key, group)
-  }
-  return [...groups.values()]
+  const items = lines.flatMap(({ line, rest }) => {
+    if (isLabel(rest)) return []
+    const body = single ? rest : line
+    // '[영어학원] 단어 외우기', '수학: 12쪽'의 앞부분은 이미 고른 값이라 뺍니다.
+    const label = body.match(/^\s*(?:[[(【<]([^\])】>]{1,15})[\])】>]\s*[:：]?|([^:：\d]{1,15})[:：])\s*(?=\S)/)
+    const content = label && isLabel(label[1] ?? label[2]) ? body.slice(label[0].length) : body
+    return splitLine(content)
+      .map((piece) => piece.replace(BULLET, '').replace(/\s+/g, ' ').replace(/^[\s:：,.-]+|[\s:：,-]+$/g, '').slice(0, 100))
+      .filter((piece) => piece && !isLabel(piece))
+  })
+  return { items, due: single ? [...dues][0] : '' }
 }
